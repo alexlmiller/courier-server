@@ -24,6 +24,7 @@ import { collectPrivateDomains, matchesPrivateDomain, participants } from "./pri
 export { collectPrivateDomains } from "./privacy";
 
 import { ACTIVE_INBOX, ALLOWS_CONTEXT } from "./inbox";
+import { noticeKind } from "./notices";
 import { type Category, header, type KeyFact, RULES_VERSION } from "./rules";
 import { activeSplits, classifiableSplits, isCategorySlug, splitCategory } from "./splits";
 
@@ -162,6 +163,9 @@ export function isEmbeddingEligible(
 	}
 
 	if (isCode(parsed)) return { eligible: false, reason: "sign-in code" };
+	// Signing envelopes can contain reusable access codes below the stored preview.
+	if (noticeKind(parsed) === "document signing")
+		return { eligible: false, reason: "document signing" };
 
 	const tr = store.one<{ category: string; facts: string }>(
 		"SELECT category, facts FROM triage WHERE email_id = ?",
@@ -687,13 +691,22 @@ export async function runTriageEmbed(
 		tr.importance === "high" ||
 		tr.category === "code" ||
 		HARD_RULE_REASONS.has(tr.reason) ||
+		tr.reason.startsWith("override:") ||
+		tr.reason.startsWith("excluded:") ||
 		tr.reason.startsWith("learned:")
 	) {
 		return false;
 	}
 
+	// This legacy embedding job has no envelope/rule context. Leave splits with
+	// exclusions to the full classifier rather than bypassing the mailbox's veto.
 	const categories = () =>
-		new Set(["other", ...classifiableSplits(activeSplits(store)).map(splitCategory)]);
+		new Set([
+			"other",
+			...classifiableSplits(activeSplits(store))
+				.filter((s) => !s.overrides?.never?.trim())
+				.map(splitCategory),
+		]);
 	const allowed = categories();
 	if (allowed.size === 1) return false;
 	let pred = predictSemanticCategory(store, vec, payload.emailId, allowed);

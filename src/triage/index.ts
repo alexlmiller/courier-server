@@ -9,6 +9,7 @@ import { mailboxByRole } from "../jmap/mail";
 import { deleteObject, findObjects, type TypeDef, writeObject } from "../jmap/objects";
 import type { Args } from "../jmap/protocol";
 import type { ParsedEmail } from "../mailcore";
+import type { LoginAnchor } from "../push/links";
 import {
 	ALERT_SENDERS_KEY,
 	DEV_SENDERS_KEY,
@@ -23,6 +24,7 @@ import {
 import { newId } from "../util/ids";
 import { detectLogin } from "./login";
 import { applyModel, extractFeatures } from "./model";
+import { noticeKind } from "./notices";
 import {
 	classifyDetailed,
 	type Importance,
@@ -46,6 +48,8 @@ import {
 	activeSplits,
 	classifiableSplits,
 	emailCategoryCorrection,
+	evaluateSplitRule,
+	findSplitForCategory,
 	groupsForCategory,
 	isAllowedCategory,
 	matchSplitAlwaysOverride,
@@ -224,8 +228,8 @@ export function runTriage(
 	store: Store,
 	parsed: ParsedEmail,
 	own: string[],
-	/** Sign-in links found in the body (src/push/links.ts); kept only for authenticated mail. */
-	links: string[] = [],
+	/** HTML evidence supplied by the ingest queue when raw MIME is unavailable. */
+	anchors: readonly LoginAnchor[] = [],
 	/** Envelope recipients for this delivery (from `receipt.rcpt_to`). */
 	envelopeRcptTo: string[] = [],
 	/** The account's primary domain (`env.PRIMARY_DOMAIN`). */
@@ -236,6 +240,7 @@ export function runTriage(
 	origin?: AuthOrigin,
 	/** Raw MIME bytes when available (enables HTML anchor scoring for login links without subject gate). */
 	raw?: Uint8Array,
+	mode: "sort" | "upgrade" = "sort",
 ): TriageResult {
 	const auth = authenticatedFrom(parsed, origin ?? (emailId ? emailOrigin(store, emailId) : {}));
 	const authFrom = "address" in auth ? auth.address : null;
@@ -252,7 +257,7 @@ export function runTriage(
 	const alertSender = authFrom ? listedSender(store, ALERT_SENDERS_KEY, authFrom) : false;
 	const rawSenderCat = authFrom ? senderCategorySetting(store, authFrom) : null;
 	const senderPrior = authFrom ? loginSenderPrior(store, authFrom) : 0;
-	const login = detectLogin(parsed, { authFrom, raw, senderPrior });
+	const login = detectLogin(parsed, { authFrom, raw, anchors, senderPrior });
 	const input = {
 		parsed,
 		authFrom,
@@ -261,8 +266,6 @@ export function runTriage(
 		override: authFrom ? override(store, authFrom) : null,
 		senderCategory: isAllowedCategory(store, rawSenderCat) ? rawSenderCat : null,
 		alertSender,
-		loginLink:
-			!!authFrom && (login.links.some((l) => l.tier === "sure") || (!raw && links.length > 0)),
 		login,
 		rcptTo: [...rcpts],
 		own: ownLower,
@@ -278,22 +281,26 @@ export function runTriage(
 	let shadowVerdict: ShadowVerdict | null = null;
 	const correctedCategory = emailId ? emailCategoryCorrection(store, emailId) : null;
 	const splits = activeSplits(store);
+	const senderPinned = !!input.senderCategory && input.override !== "quiet";
+	const notice = noticeKind(parsed);
+	let retained: Row | undefined;
 	let forcedOverride = false;
 
 	if (correctedCategory !== null) {
 		verdict = { ...verdict, category: correctedCategory, reason: "corrected" };
-	} else if (verdict.category !== "code" && verdict.reason !== "sender category") {
-		const forcedSplit = matchSplitAlwaysOverride(splits, {
+	} else if (verdict.category !== "code" && !senderPinned) {
+		const evalCtx = {
 			parsed,
 			authFrom,
 			contact,
-			rcptTo: [...rcpts],
+			rcptTo: envelopeRcptTo,
 			own: ownLower,
 			category: verdict.category,
 			importance: verdict.importance,
 			reason: verdict.reason,
-			hasCode: false,
-		});
+			hasCode: login.tier !== "none",
+		};
+		const forcedSplit = matchSplitAlwaysOverride(splits, evalCtx);
 		if (forcedSplit) {
 			forcedOverride = true;
 			const cat = splitCategory(forcedSplit);
@@ -341,25 +348,62 @@ export function runTriage(
 				}
 			}
 		}
+		// A rules upgrade runs locally. Preserve a valid hosted choice for unrelated
+		// mail, without spending credits or overriding a new rule, notice or login.
+		if (
+			mode === "upgrade" &&
+			emailId &&
+			!forcedSplit &&
+			!notice &&
+			!input.override &&
+			login.tier === "none" &&
+			base.verdict.importance !== "high"
+		) {
+			const previous = store.one<Row>(
+				"SELECT * FROM triage WHERE email_id=? AND ai_model IS NOT NULL",
+				emailId,
+			);
+			if (previous) {
+				const split = findSplitForCategory(splits, previous.category);
+				if (
+					(split || previous.category === "other" || previous.category === "person") &&
+					!evaluateSplitRule(split?.overrides?.never, evalCtx)
+				) {
+					retained = previous;
+					verdict = {
+						...verdict,
+						category: previous.category,
+						reason: previous.reason,
+						importance: previous.importance,
+					};
+					modelVersion = null;
+					modelProb = null;
+				}
+			}
+		}
+		// Never applies to the rule engine and local model just as it does to hosted
+		// decisions. Keep importance independent from category placement.
+		const target = findSplitForCategory(splits, verdict.category);
+		if (!forcedSplit && target && evaluateSplitRule(target.overrides?.never, evalCtx)) {
+			verdict = {
+				...verdict,
+				category: "other",
+				reason: `excluded: ${target.name}`,
+				rollupKey: null,
+			};
+			modelVersion = null;
+			modelProb = null;
+		}
 	}
 
-	const facts = keyFacts(
-		parsed,
-		authFrom,
-		raw ? [] : links,
-		{
-			alertSender,
-			devSenders,
-		},
-		login,
-	);
+	const facts = keyFacts(parsed, authFrom, login);
 	const hasLoginFact = facts.some((f) => f.kind === "code" || f.kind === "loginLink");
-	const rollupOnly =
-		correctedCategory !== null || forcedOverride || verdict.reason === "sender category";
+	const rollupOnly = correctedCategory !== null || forcedOverride || senderPinned;
 	const needsContextual =
 		classifiableSplits(splits).length > 0 &&
 		verdict.category !== "code" &&
 		!hasLoginFact &&
+		notice !== "document signing" &&
 		verdict.reason !== "delivery bounce" &&
 		(!rollupOnly || groupsForCategory(splits, verdict.category).length > 0);
 
@@ -371,10 +415,14 @@ export function runTriage(
 		modelVersion,
 		modelProb,
 		shadow: shadowVerdict,
-		rollupId: null,
-		splitsVersion: null,
-		aiModel: null,
-		aiConfidence: null,
+		rollupId:
+			retained?.rollup_id &&
+			groupsForCategory(splits, retained.category).some((g) => g.id === retained?.rollup_id)
+				? retained.rollup_id
+				: null,
+		splitsVersion: retained?.splits_version ?? null,
+		aiModel: retained?.ai_model ?? null,
+		aiConfidence: retained?.ai_confidence ?? null,
 		needsContextual,
 		rollupOnly,
 	};
@@ -409,8 +457,14 @@ export function upsertTriage(store: Store, emailId: string, t: TriageResult): vo
 		"SELECT 1 AS x FROM triage_correction WHERE email_id = ? AND corrected IN ('important', 'not-important') LIMIT 1",
 		emailId,
 	);
+	// Replaying an expired or already-used code must not put it back in Important.
+	const expired =
+		old?.category === "code" &&
+		old.importance === "normal" &&
+		t.category === "code" &&
+		t.loginKind !== "reset";
 	const importance =
-		old && (corrected || correctedCategory !== null) ? old.importance : t.importance;
+		old && (corrected || correctedCategory !== null || expired) ? old.importance : t.importance;
 	const category = correctedCategory ?? t.category;
 	const reason = correctedCategory !== null ? "corrected" : t.reason;
 	const factsJson = JSON.stringify(t.facts);

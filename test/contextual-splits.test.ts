@@ -38,6 +38,7 @@ import { buildQuestions, parseDecision } from "../src/triage/decisions";
 import { refreshRollupPage } from "../src/triage/inbox";
 import { dayNumber, patternFor, promotionGate, reviewVersion } from "../src/triage/learning";
 import { reviewAnswer, reviewQueue } from "../src/triage/review";
+import { RULES_VERSION } from "../src/triage/rules";
 import { isEmbeddingEligible } from "../src/triage/semantic";
 import { TRIAGE_CORRECTION } from "../src/triage/signals";
 import { loadModelPair } from "../src/triage/train";
@@ -552,6 +553,303 @@ describe("Contextual splits & runtime configuration", () => {
 		expect(outcomes.listBefore).toMatchObject({ category: "admin", reason: "override: Admin" });
 	});
 
+	it("uses hard rules before learned choices, even in an offline preview", async () => {
+		const object = "ctx-hard-rules";
+		const stub = namedStub(env, object);
+		const splits = configuredSplits.map((s) => {
+			if (s.id === "marketing")
+				return { ...s, overrides: { always: "from:@shop.example", never: "subject:private" } };
+			if (s.id === "admin")
+				return { ...s, overrides: { always: "from:@shop.example and subject:invoice" } };
+			return s;
+		});
+		await jmap(object, [
+			[
+				"Setting/set",
+				{ accountId: "alex", create: { s: { key: SERVER_SPLITS_KEY, value: splits } } },
+				"s",
+			],
+		]);
+		const send = (subject: string, id: number) =>
+			deliver(
+				object,
+				[
+					pass("shop.example"),
+					"From: offers@shop.example",
+					"To: alex@household.test",
+					"Subject: " + subject,
+					"Message-ID: <sort-" + id + "@shop.example>",
+				],
+				{ mailFrom: "offers@shop.example" },
+			);
+		const excluded = await send("Private sale — 50% off", 1);
+		const pinned = await send("Invoice for order 550914", 2);
+		await runInDurableObject(stub, async (_i, state) => {
+			const store = new Store(state.storage, "alex");
+			const row = (id: string) =>
+				store.one("SELECT category,reason FROM triage WHERE email_id=?", id);
+			expect(row(excluded)).toMatchObject({ category: "other", reason: "excluded: Marketing" });
+			expect(row(pinned)).toMatchObject({ category: "admin", reason: "override: Admin" });
+			const own = ["alex@household.test"];
+			let calls = 0;
+			const ai: AiRunFn = {
+				async run() {
+					calls++;
+					return classified("marketing", 0.99, true);
+				},
+			};
+			const pinnedResult = await classifyEmailContextually(store, ai, pinned, { own });
+			expect(pinnedResult).toMatchObject({ category: "admin", source: "rule-override" });
+			expect(calls).toBe(0);
+			store.tx(() =>
+				store.run("UPDATE email SET contextual_import=0 WHERE id IN (?,?)", excluded, pinned),
+			);
+			const draft = splits.map((s) =>
+				s.id === "admin" ? { ...s, overrides: { always: "subject:private" } } : s,
+			);
+			const preview = await previewSplits(store, ai, undefined, draft, { own });
+			expect(preview.items.find((i) => i.emailId === excluded)?.proposedCategory).toBe("admin");
+			expect(row(excluded)?.category).toBe("other");
+			expect(calls).toBe(0);
+		});
+	});
+
+	it("keeps To and Cc rules separate and respects a pinned sender with alerts", async () => {
+		const object = "ctx-recipient-rules";
+		const stub = namedStub(env, object);
+		const own = ["alex@household.test"];
+		const splits = configuredSplits.map((s) => {
+			if (s.id === "admin") return { ...s, overrides: { always: "to:team@household.test" } };
+			if (s.id === "dev") return { ...s, overrides: { always: "cc:team@household.test" } };
+			return s;
+		});
+		await jmap(object, [
+			[
+				"Setting/set",
+				{
+					accountId: "alex",
+					create: {
+						s: { key: SERVER_SPLITS_KEY, value: splits },
+						alerts: { key: "alerts.senderOverrides", value: { "pinned@service.example": "alert" } },
+						pins: { key: "triage.senderCategory", value: { "pinned@service.example": "admin" } },
+					},
+				},
+				"s",
+			],
+		]);
+		for (const [local, category] of [
+			["notice", "dev"],
+			["pinned", "admin"],
+		] as const) {
+			const sender = local + "@service.example";
+			const id = await deliver(
+				object,
+				[
+					pass("service.example"),
+					"From: " + sender,
+					"To: " + own[0],
+					"Cc: team@household.test",
+					"Subject: Updates",
+					"Message-ID: <" + sender + ">",
+				],
+				{ mailFrom: sender },
+			);
+			await runInDurableObject(stub, async (_i, state) => {
+				const store = new Store(state.storage, "alex");
+				expect(store.one("SELECT category FROM triage WHERE email_id=?", id)).toMatchObject({
+					category,
+				});
+				expect(await classifyEmailContextually(store, undefined, id, { own })).toMatchObject({
+					category,
+				});
+			});
+		}
+	});
+
+	it("keeps unrelated model choices during a rules upgrade, while clearing stale login actions and applying vetoes", async () => {
+		const object = "ctx-sorting-upgrade";
+		const stub = namedStub(env, object);
+		const splits = configuredSplits.map((s) =>
+			s.id === "admin" ? { ...s, overrides: { never: "subject:private" } } : s,
+		);
+		await jmap(object, [
+			[
+				"Setting/set",
+				{
+					accountId: "alex",
+					create: {
+						s: { key: SERVER_SPLITS_KEY, value: splits },
+					},
+				},
+				"s",
+			],
+		]);
+		const ids: string[] = [];
+		for (const [index, subject] of [
+			"Department update",
+			"Private update",
+			"You just logged in",
+		].entries()) {
+			ids.push(
+				await deliver(
+					object,
+					[
+						pass("service.example"),
+						"From: notify@service.example",
+						"To: alex@household.test",
+						"Subject: " + subject,
+						"Message-ID: <update-" + index + "@service.example>",
+					],
+					{ mailFrom: "notify@service.example" },
+				),
+			);
+		}
+		const [keep, veto, notice] = ids as [string, string, string];
+		await runInDurableObject(stub, (_i, state) => {
+			const store = new Store(state.storage, "alex");
+			store.tx(() => {
+				store.run(
+					"UPDATE triage SET rules_version=11, category='admin', reason='ai: admin', ai_model=?, ai_confidence=0.98, splits_version='previous' WHERE email_id IN (?,?)",
+					DEFAULT_TRIAGE_AI_MODEL,
+					keep,
+					veto,
+				);
+				store.run(
+					"UPDATE triage SET rules_version=11, category='code', importance='high', facts=? WHERE email_id=?",
+					JSON.stringify([{ kind: "code", value: "102404" }]),
+					notice,
+				);
+				store.run(
+					"INSERT OR IGNORE INTO email_keyword (email_id,keyword) VALUES (?, '$important')",
+					notice,
+				);
+				store.setMeta("triage_rules_version", "11");
+			});
+		});
+		await stub.tick();
+		await runDurableObjectAlarm(stub);
+		await runInDurableObject(stub, (_i, state) => {
+			const store = new Store(state.storage, "alex");
+			const row = (id: string) =>
+				store.one(
+					"SELECT category,importance,facts,ai_model,ai_confidence,rules_version FROM triage WHERE email_id=?",
+					id,
+				);
+			expect(row(keep)).toMatchObject({
+				category: "admin",
+				ai_model: DEFAULT_TRIAGE_AI_MODEL,
+				ai_confidence: 0.98,
+				rules_version: RULES_VERSION,
+			});
+			expect(row(veto)?.category).not.toBe("admin");
+			expect(row(notice)).toMatchObject({
+				category: "other",
+				importance: "normal",
+				facts: "[]",
+				rules_version: RULES_VERSION,
+			});
+			expect(
+				store.one(
+					"SELECT 1 FROM email_keyword WHERE email_id=? AND keyword IN ('$important','$seen')",
+					notice,
+				),
+			).toBeUndefined();
+		});
+	});
+
+	it("keeps signing codes local and honors reason rules on a second pass", async () => {
+		const object = "ctx-signing-guard";
+		const stub = namedStub(env, object);
+		const own = ["alex@household.test"];
+		const splits = configuredSplits.map((s) =>
+			s.id === "admin"
+				? { ...s, overrides: { always: 'from:@docusign.net and reason:"document signing"' } }
+				: s,
+		);
+		await jmap(object, [
+			[
+				"Setting/set",
+				{ accountId: "alex", create: { s: { key: SERVER_SPLITS_KEY, value: splits } } },
+				"s",
+			],
+		]);
+		const headers = [
+			pass("docusign.net"),
+			"From: notify@docusign.net",
+			"To: " + own[0],
+			"Subject: Agreement",
+			"Message-ID: <signing@docusign.net>",
+		];
+		const body =
+			"Review your documents. " +
+			"Details. ".repeat(60) +
+			"Alternate signing method: enter security code 748192.";
+		const id = await deliver(object, headers, { mailFrom: "notify@docusign.net", body });
+		await runInDurableObject(stub, async (_i, state) => {
+			const store = new Store(state.storage, "alex");
+			const row = store.one("SELECT category,reason FROM triage WHERE email_id=?", id);
+			expect(row).toMatchObject({ category: "admin", reason: "override: Admin" });
+			let calls = 0;
+			const ai: AiRunFn = {
+				async run() {
+					calls++;
+					return classified("marketing", 0.99, true);
+				},
+			};
+			const raw = mime(headers, body);
+			expect(await classifyEmailContextually(store, ai, id, { own, raw })).toMatchObject({
+				category: "admin",
+				source: "rule-override",
+			});
+			await classifyEmailContextually(store, ai, id, { own, raw, splits: configuredSplits });
+			expect(calls).toBe(0);
+		});
+	});
+
+	it("does not let a model promote a routine login notice", async () => {
+		const object = "ctx-notice-guard";
+		const stub = namedStub(env, object);
+		const own = ["alex@household.test"];
+		const ids: string[] = [];
+		for (const [index, subject] of ["New login from Chrome", "You just signed in"].entries()) {
+			ids.push(
+				await deliver(
+					object,
+					[
+						pass("service.example"),
+						"From: notify@service.example",
+						"To: " + own[0],
+						"Subject: " + subject,
+						"Message-ID: <notice-" + index + "@service.example>",
+					],
+					{ mailFrom: "notify@service.example" },
+				),
+			);
+		}
+		await runInDurableObject(stub, async (_i, state) => {
+			const store = new Store(state.storage, "alex");
+			const ai: AiRunFn = {
+				async run() {
+					return classified("admin", 0.99, true);
+				},
+			};
+			for (const id of ids) {
+				expect(
+					await classifyEmailContextually(store, ai, id, {
+						own,
+						splits: configuredSplits,
+						skipEmbed: true,
+					}),
+				).toMatchObject({
+					category: "admin",
+					importance: "normal",
+					actionRequired: false,
+					source: "ai",
+				});
+			}
+		});
+	});
+
 	it("respects overrides.never veto, in-flight owner corrections, daily budget cap, and protectFromRouting", async () => {
 		const object = "ctx-splits-guards-1";
 		const stub = namedStub(env, object);
@@ -598,7 +896,7 @@ describe("Contextual splits & runtime configuration", () => {
 		const mockAi: AiRunFn = {
 			async run(model) {
 				if (model === EMBEDDING_MODEL) return { data: [[1, 0, 0, 0]] };
-				return classified("admin", 0.95);
+				return classified("admin", 0.95, true);
 			},
 		};
 
@@ -684,7 +982,11 @@ describe("Contextual splits & runtime configuration", () => {
 			return { vetoRes, cappedRes, raceRow, routeMatch };
 		});
 
-		expect(checked.vetoRes?.category).toBe("other");
+		expect(checked.vetoRes).toMatchObject({
+			category: "other",
+			actionRequired: false,
+			importance: "normal",
+		});
 		expect(checked.vetoRes?.reason).toContain("vetoed by never override");
 		expect(checked.cappedRes).toMatchObject({
 			source: "stage0",

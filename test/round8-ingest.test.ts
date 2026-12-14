@@ -21,10 +21,11 @@ import {
 } from "../src/mailcore";
 import { runAlert } from "../src/push/alert";
 import { forgetProviderToken, sendApns } from "../src/push/apns";
-import { anchors, loginLinks } from "../src/push/links";
+import { anchors } from "../src/push/links";
 import { alertReason, override, SENDER_OVERRIDES_KEY } from "../src/push/policy";
 import { replyAsk } from "../src/triage/rules";
 import { ulid, ulidTime } from "../src/util/ids";
+import { loginLinks } from "./loginFixtures";
 
 const AUTH = "Authentication-Results: mx.cloudflare.net; dmarc=pass header.from=example.com";
 const enc = new TextEncoder();
@@ -105,16 +106,18 @@ describe("P0: sign-in link scan stays linear", () => {
 
 	it("reads only DMARC-passing mail and tests the path, not the host", () => {
 		const html =
-			"<a href=\"https://login.example.com/blog\">Read more</a> <a href='https://acme.example/auth/magic?t=1'>Go</a>";
+			"<a href=\"https://login.example.com/blog\">Read more</a> <a href='https://acme.example.com/auth/magic?t=1'>Go</a>";
 		const signed = mime(["Subject: Sign in to Acme", AUTH], html, "text/html");
-		expect(loginLinks(signed, parseEmail(signed))).toEqual(["https://acme.example/auth/magic?t=1"]);
+		expect(loginLinks(signed, parseEmail(signed))).toEqual([
+			"https://acme.example.com/auth/magic?t=1",
+		]);
 		const unsigned = mime(["Subject: Sign in to Acme"], html, "text/html");
 		expect(loginLinks(unsigned, parseEmail(unsigned))).toEqual([]);
 		const text = mime(
 			["Subject: Log in to Acme", AUTH],
-			"Open https://acme.example/login?t=abc. Or https://signin.example.com/news.",
+			"Open https://acme.example.com/login?t=abc. Or https://signin.example.com/news.",
 		);
-		expect(loginLinks(text, parseEmail(text))).toEqual(["https://acme.example/login?t=abc"]);
+		expect(loginLinks(text, parseEmail(text))).toEqual(["https://acme.example.com/login?t=abc"]);
 	});
 });
 
@@ -260,7 +263,20 @@ describe("P2: alert policy", () => {
 		);
 		const input = { parsed, authFrom: "login@example.com", contact: true, override: null };
 		expect(replyAsk(input, ["alex@household.test"])).not.toBeNull();
-		expect(replyAsk({ ...input, loginLink: true }, ["alex@household.test"])).toBeNull();
+		expect(
+			replyAsk(
+				{
+					...input,
+					parsed: parseEmail(
+						mime(
+							["Subject: Sign in", AUTH],
+							"Can you click the link below to sign in? https://example.com/login?t=abc",
+						),
+					),
+				},
+				["alex@household.test"],
+			),
+		).toBeNull();
 	});
 });
 

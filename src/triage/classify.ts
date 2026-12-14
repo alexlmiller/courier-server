@@ -24,6 +24,7 @@ import { type AiRunFn, sanitizeDigestText } from "./digest";
 import { ACTIVE_INBOX, ALLOWS_CONTEXT, inboxCandidate } from "./inbox";
 import { finishDelivery, personalChoice } from "./learning";
 import { extractFeatures, predictSplitModels } from "./model";
+import { noticeKind } from "./notices";
 import { type Category, header, type Importance, type KeyFact, ownText } from "./rules";
 import {
 	embedAndStoreEmail,
@@ -109,6 +110,8 @@ export interface ClassifyOptions {
 	now?: number | undefined;
 	dryRun?: boolean | undefined;
 	skipEmbed?: boolean | undefined;
+	/** A local-only import may preview rules without loading models or calling hosted services. */
+	rulesOnly?: boolean;
 	rollupOnly?: boolean | undefined;
 	stillCurrent?: () => boolean;
 }
@@ -541,10 +544,10 @@ export async function classifyEmailContextually(
 	const hasCode =
 		stage0Category === "code" || facts.some((f) => f.kind === "code" || f.kind === "loginLink");
 
-	// Stage 0 hard guard 1: login codes & sign-in links never leave Stage 0.
-	if (hasCode) {
+	// Only confirmed logins pin the category. A probable chip still allows local rules.
+	if (stage0Category === "code") {
 		return {
-			category: "code",
+			category: stage0Category,
 			importance: stage0Importance,
 			rollupId: null,
 			reason: stage0Reason,
@@ -607,16 +610,18 @@ export async function classifyEmailContextually(
 	}
 
 	// Stage 0 hard guard 4: deterministic split `overrides.always` (respecting `overrides.never`).
+	const notice = noticeKind(parsed);
 	const evalCtx: RuleEvalContext = {
 		parsed,
 		authFrom,
 		contact,
-		rcptTo: rcptList,
+		rcptTo: row.rcpt_to ? [row.rcpt_to] : [],
 		own: ownLower,
 		category: stage0Category,
 		importance: stage0Importance,
-		reason: stage0Reason,
-		hasCode: false,
+		// A previous override replaces the original reason in storage.
+		reason: notice ?? stage0Reason,
+		hasCode,
 	};
 	const forcedSplit = matchSplitAlwaysOverride(splits, evalCtx);
 	if (forcedSplit) {
@@ -632,6 +637,23 @@ export async function classifyEmailContextually(
 			source: "rule-override",
 		});
 	}
+
+	const excluded = evaluateSplitRule(
+		findSplitForCategory(active, stage0Category)?.overrides?.never,
+		evalCtx,
+	);
+	const fallback: ContextualResult = {
+		category: excluded ? "other" : stage0Category,
+		importance: stage0Importance,
+		rollupId: excluded ? null : (tr?.rollup_id ?? null),
+		reason: excluded ? "excluded by rule" : stage0Reason,
+		confidence: null,
+		actionRequired: false,
+		aiModel: null,
+		splitsVersion: version,
+		source: excluded ? "rule-override" : "stage0",
+	};
+	if (opts.rulesOnly || hasCode || notice === "document signing") return fallback;
 
 	// Privacy opt-out check (`triage.privateDomains` or code tokens).
 	const elig = isEmbeddingEligible(store, emailId);
@@ -721,7 +743,8 @@ export async function classifyEmailContextually(
 				let reasonText = `ai: ${parsedOut.split} (${parsedOut.confidence.toFixed(2)})`;
 
 				// Post-guard: enforce `overrides.never` veto on the chosen split.
-				if (chosenSplit && evaluateSplitRule(chosenSplit.overrides?.never, evalCtx)) {
+				const vetoed = evaluateSplitRule(chosenSplit?.overrides?.never, evalCtx);
+				if (vetoed) {
 					finalCategory = "other";
 					finalRollup = null;
 					chosenSplit = undefined;
@@ -741,7 +764,9 @@ export async function classifyEmailContextually(
 					authFrom !== null &&
 					!bulk &&
 					senderOverride !== "quiet" &&
-					allowAction;
+					!vetoed &&
+					allowAction &&
+					!notice;
 
 				const finalImportance = importanceForSplit(
 					stage0Importance,
@@ -833,20 +858,7 @@ export async function classifyEmailContextually(
 		}
 	}
 
-	// Tier 4 Fallback: keep Stage 0 verdict.
-	return {
-		category: stage0Category,
-		importance: stage0Importance,
-		rollupId: tr?.rollup_id ?? null,
-		reason: stage0Reason,
-		confidence: null,
-		actionRequired: false,
-		aiModel: null,
-		splitsVersion: version,
-		source: "stage0",
-		transientError,
-		budgetLimited,
-	};
+	return { ...fallback, transientError, budgetLimited };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1215,17 +1227,16 @@ export async function previewSplits(
 						raw = null;
 					}
 				}
-				const res = r.contextual
-					? await classifyEmailContextually(store, ai, r.id, {
-							own: opts.own,
-							primaryDomain: opts.primaryDomain,
-							model,
-							splits: draftSplits,
-							raw,
-							dryRun: true,
-							skipEmbed: true,
-						})
-					: null;
+				const res = await classifyEmailContextually(store, r.contextual ? ai : undefined, r.id, {
+					rulesOnly: !r.contextual,
+					own: opts.own,
+					primaryDomain: opts.primaryDomain,
+					model,
+					splits: draftSplits,
+					raw,
+					dryRun: true,
+					skipEmbed: true,
+				});
 				const curCat = r.category ?? "other";
 				const curImp: Importance = r.importance ?? "normal";
 				const curRollup = r.rollup_id ?? null;

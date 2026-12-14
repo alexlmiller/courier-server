@@ -77,7 +77,7 @@ First match wins. All sender-based rules and all key facts need a `From` that pa
 (`authResult`, [facts](facts.md)). Every pattern is bounded, and mailcore caps the subject at 2,048
 bytes.
 
-1. **Login detection (`Sure`, `RULES_VERSION = 10`):** runs above Mute (`quiet`) and applies to all
+1. **Login detection (`Sure`):** runs above Mute (`quiet`) and applies to all
    senders (including dev tools; blocked senders already go to Junk before triage). Contextual
    per-candidate scoring (`src/triage/login.ts`) over the subject and first 8 KB of stripped body
    (quoted replies/footers removed) requires DMARC pass for `Sure` codes (including one-time passwords and password reset codes) and DMARC pass +
@@ -116,8 +116,8 @@ bytes.
     `high`.
 11. **Actionability upgrade:** DMARC-authenticated non-notifier,
     non-promo service mail without List-Id demanding immediate action (payment/card failures such as
-    declined charges or expired cards, security notices such as password changes or new sign-ins with a security warning,
-    service outages, flight or delivery disruptions, domain or certificate expiration, signature requests,
+    declined charges or expired cards, password changes or suspicious activity,
+    service outages, flight or delivery disruptions, domain or certificate expiration,
     disputes or final notices) is `transactional`, `high` (`action required: …`).
     Important takes priority over Commerce. Inbound delivery bounces matching a recent outbound send likewise upgrade to
     `transactional`, `high` (`delivery bounce`).
@@ -144,15 +144,14 @@ or a request. The first question wins, else the first request.
 
 ### Sign-in links
 
-`src/push/links.ts`, at ingest. Only when the subject reads like sign-in mail (the preview would match newsletters) (sign in,
-log in, magic link, verify, confirm, activate, one-time or access link). Up to two links: anchors
-in the HTML body whose text (sign in, log in, verify, confirm, continue, …) or URL path (login,
-magic, verify, auth, token, …) marks them, else such https URLs in the text (trailing sentence
-punctuation dropped). Only the URL's path is matched, not its host. Only `https`, no userinfo, at
-most 1,024 characters, entities decoded. At most 256 KB of HTML is scanned per message, across its
-HTML parts. The scan runs only when our trusted Authentication-Results has `dmarc=pass`, and the
-links are kept as `loginLink` facts only when the From passed DMARC. The server never fetches
-them.
+Delivery, import and re-sort use the same detector. It scores HTTPS links using the
+subject, link text, path and surrounding instructions. A token in a URL, a generic
+“Continue” button or a number alone is insufficient. Courier never opens links in mail.
+
+Document signing and completed sign-ins default to Other. Recovery links and alternate
+signing codes in these notices create no login action. Signing envelopes stay local.
+Explicit security warnings can
+still be Important. [Sorting rules](#sorting-rules) can direct notices to another split.
 
 ## Type: ReplyOwed
 
@@ -276,6 +275,8 @@ Each run processes up to 200 Inbox emails (newest first) with no `triage` row or
 - Upserts the `triage` row (always keeping `rules_version` current) and appends an `Email` update
   to `changes` only when the triage fields or `$important` changed, so a forced re-run doesn't make
   clients refetch unchanged mail.
+- Automatic rules upgrades keep unrelated hosted choices and eligible groups without
+  making a hosted request. Explicit re-sorts recompute the category.
 - Preserves owner and device per-email `category` corrections and `unsubscribed` (category
   `marketing`), applying the latest correction's category and keeping `reason` as `corrected`
   without letting rules or the live model overwrite it. Agent corrections are not protected.
@@ -355,6 +356,17 @@ Marketing and Commerce start disabled. Each shared inbox appears as
 - Use `Setting/set` with `ifInState` from the Setting collection. On conflict, reload before
   applying a draft. Undo writes the previous list with the new state, or destroys the first
   override. `splitsVersion` describes classifier inputs and is separate from Setting state.
+
+### Sorting rules
+
+Set `overrides.always` and `overrides.never` on a category in `server.splits`. For example,
+`always: 'from:@example.org and subject:"invoice"'` with `never: 'subject:"reminder"'`.
+Keep the split’s `rule` for display. Preserve unrelated rules and splits on save.
+
+An explicit correction, a confirmed login or a sender category takes precedence over
+automatic sorting. The first enabled category matching `always` wins unless its `never`
+also matches. A veto applies only to that split. Local and hosted predictions must
+respect it. Grouping can still run inside a fixed category.
 
 ### Processing
 

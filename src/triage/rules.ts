@@ -18,8 +18,9 @@ import {
 } from "../push/policy";
 import { CONSUMER_DOMAINS } from "../util/consumer-domains";
 import { detectLogin, type LoginDetection, type LoginLinkKind } from "./login";
+import { noticeKind } from "./notices";
 
-export const RULES_VERSION = 11;
+export const RULES_VERSION = 12;
 
 export type Importance = "high" | "normal" | "low";
 /** Built-in baseline categories; runtime splits may introduce additional slugs (`src/triage/splits.ts`). */
@@ -93,8 +94,6 @@ export interface RuleInput {
 	senderCategory?: Category | null;
 	/** The authenticated sender is listed in `triage.alertSenders`. */
 	alertSender?: boolean;
-	/** The message is from an authenticated sender and carries a sign-in link. */
-	loginLink?: boolean;
 	/** Envelope recipients for this delivery plus To/Cc, lowercased. */
 	rcptTo?: string[];
 	/** The owner's addresses (`allowedSenders()`), lowercased. Own domains are their domains. */
@@ -305,7 +304,7 @@ const PROMO_SUBJECT =
 
 // A receipt can carry a coupon. An offer can mention the customer's next order.
 // Prefer evidence of a specific transaction over a sales footer or a generic list header.
-const PURCHASE_STATUS = new RegExp(
+export const PURCHASE_STATUS = new RegExp(
 	[
 		String.raw`\b(?:order|invoice|booking|reservation|tracking)\s*(?:#|no\.?\b|number\b|id\b)\s{0,8}(?:is\b|:)?\s{0,8}(?=[a-z0-9-]{0,39}\d)[a-z0-9-]{3,40}\b`,
 		String.raw`\b(?:order|payment|refund|booking|reservation|return|shipment|package|parcel)\s+(?:(?:has been|was|is|has)\s+)?(?:confirmed|received|shipped|dispatched|delivered|processed|approved|issued|refunded|cancelled|canceled|on the way|in transit|out for delivery)\b`,
@@ -374,7 +373,6 @@ const ACTION_DISRUPTION = new RegExp(
 const ACTION_URGENT = new RegExp(
 	[
 		"\\bdomain\\s+(?:is\\s+)?(?:expiring|expired|failed\\s+to\\s+renew|in\\s+redemption)\\b",
-		"\\b(?:signature\\s+requested|waiting\\s+for\\s+your\\s+signature|please\\s+sign\\s+this|requested\\s+your\\s+signature)\\b",
 		"\\b(?:chargeback|dispute\\s+(?:opened|filed|received))\\b",
 		"\\bfinal\\s+(?:notice|warning|demand)\\b",
 		"\\[action\\s+required\\]|\\baction\\s+required:",
@@ -424,14 +422,8 @@ export function actionableReason(parsed: ParsedEmail): string | null {
 	if (header(parsed, "List-Id")) return null;
 	const text = `${subject}\n${(parsed.searchText || parsed.preview || "").slice(0, 2000)}`;
 	if (ACTION_PAYMENT_FAILED.test(text)) return "action required: payment failed";
-	if (
-		ACTION_SECURITY.test(text) ||
-		(/\bnew (?:sign[- ]?in|log[- ]?in|device)\b/i.test(text) &&
-			/\b(?:if (?:this|it) wasn['’]t you|if you (?:do not|don['’]t) recognize|secure your account)\b/i.test(
-				text,
-			))
-	)
-		return "action required: security notice";
+	if (ACTION_SECURITY.test(text)) return "action required: security notice";
+	if (noticeKind(parsed)) return null;
 	if (ACTION_DISRUPTION.test(text)) return "action required: travel or delivery disruption";
 	if (
 		/\b(?:service interruption|power outage|service outage)\b/i.test(subject) &&
@@ -480,6 +472,19 @@ function classifyBase(input: RuleInput): { verdict: Verdict; soft: boolean } {
 				category: input.senderCategory,
 				rollupKey: null,
 			},
+			soft: false,
+		};
+	}
+
+	// Keep routine notices out of both Important and the learned login category.
+	// Authenticated security warnings still deserve attention, without a login button.
+	const notice = noticeKind(parsed);
+	if (notice) {
+		const action = authFrom && actionableReason(parsed);
+		return {
+			verdict: action
+				? { category: "transactional", importance: "high", reason: action, rollupKey: null }
+				: { category: "other", importance: "normal", reason: notice, rollupKey: null },
 			soft: false,
 		};
 	}
@@ -805,18 +810,6 @@ export function classifyDetailed(input: RuleInput): { verdict: Verdict; soft: bo
 				soft: false,
 			};
 		}
-		if (input.loginLink) {
-			return {
-				verdict: {
-					importance: "high",
-					reason: "sign-in link",
-					category: "code",
-					rollupKey: null,
-					loginKind: "signIn",
-				},
-				soft: false,
-			};
-		}
 	}
 	// 2. Sender overrides (need an authenticated sender).
 	if (input.authFrom && input.override === "quiet")
@@ -854,8 +847,6 @@ const MAX_FACTS = 10;
 export function keyFacts(
 	parsed: ParsedEmail,
 	authFrom: string | null,
-	links: string[] = [],
-	_notifierOpts: Record<string, unknown> = {},
 	login?: LoginDetection,
 ): KeyFact[] {
 	if (!authFrom) return [];
@@ -885,9 +876,6 @@ export function keyFacts(
 				...(l.kind !== "signIn" ? { linkKind: l.kind } : {}),
 			});
 	}
-	for (const l of links)
-		if (out.length < MAX_FACTS && !out.some((f) => f.value === l))
-			out.push({ kind: "loginLink", value: l });
 	for (const m of text.matchAll(UPS)) add("tracking", m[0]);
 	for (const m of text.matchAll(USPS)) add("tracking", m[0]);
 	if (/\bfedex\b/i.test(text)) for (const m of text.matchAll(FEDEX)) add("tracking", m[0]);
@@ -918,7 +906,7 @@ export function ownText(parsed: ParsedEmail): string {
 export function replyAsk(input: RuleInput, own: string[]): string | null {
 	const { parsed, authFrom } = input;
 	if (!authFrom || own.includes(authFrom) || isBulk(parsed) || isRoleSender(authFrom)) return null;
-	if (input.override === "quiet" || input.loginLink || input.login?.tier === "sure") return null;
+	if (input.override === "quiet" || input.login?.tier === "sure") return null;
 	if (!input.login && detectLogin(parsed, { authFrom }).tier === "sure") return null;
 	const to = (parsed.to ?? []).map((a) => a.email.toLowerCase());
 	if (!to.some((a) => own.includes(a))) return null;

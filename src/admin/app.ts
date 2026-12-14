@@ -64,6 +64,21 @@ details.ov summary{color:var(--accent);font-weight:560}
 .fl>label,.fl>.lb{flex:0 0 152px;font-weight:600}
 .fl>small{flex:1 1 185px}
 .fl input[aria-label="Match text"]{min-width:min(225px,100%);flex-grow:1}
+.conditions{display:grid;gap:10px;padding:14px 0;border-top:1px solid var(--line);grid-template-columns:minmax(0,1fr)}
+.condition-head,.condition{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.condition-head b{margin-right:auto}
+.condition-head .btn{color:var(--accent);padding-inline:9px}
+.condition input,.condition textarea{flex:1 1 200px}
+.conditions input:invalid{border-color:var(--bad)}
+.condition textarea.mono{font-size:16px;min-height:82px}
+.condition select{flex:0 1 205px}
+.condition-head select{flex:0 1 auto}
+.sheet .condition-head b{flex-basis:100%}
+@media(max-width:600px),(min-width:861px) and (max-width:950px){
+ .condition select,.condition-head b{flex-basis:100%}
+ .condition input,.condition textarea{flex-basis:140px}
+ .condition-head select{flex-basis:100%}
+}
 .av{height:36px;border-radius:var(--control);display:grid;place-items:center;flex:0 0 36px;font-size:16px;font-weight:650;background:var(--tint);color:var(--accent)}
 input[type=time]{width:148px}
 .dots{display:inline-flex;flex-wrap:wrap;gap:12px;padding:4px}
@@ -454,7 +469,7 @@ function clearSplitPreview() {
 function previewControls(getSplits) {
 	return [
 		seg([["mac", "Mac"], ["iPhone", "iPhone"]], previewDevice, (device) => { previewDevice = device; clearSplitPreview(); render(); }, "Preview display"),
-		btn("Test on recent mail", () => runSplitPreview(getSplits())),
+		btn("Test on recent mail", () => validConditions() && runSplitPreview(getSplits())),
 	];
 }
 
@@ -492,7 +507,7 @@ function previewBlock(splits) {
 			x.confidence != null && h("small", {}, Math.round(x.confidence * 100) + "%"))));
 }
 
-function ruleEditor(d, onChange = () => {}) {
+function ruleEditor(d, onChange = () => {}, display = false) {
 	const field = h("select", { "aria-label": "Rule field" },
 		[["subject", "Subject contains"], ["from", "From"], ["to", "To"], ["list", "List ID"], ["keyword", "Keyword"], ["category", "Category"]]
 			.map(([key, text]) => h("option", { value: key }, text)));
@@ -509,11 +524,140 @@ function ruleEditor(d, onChange = () => {}) {
 		onChange();
 	}
 	return [
-		!M.aiEnabled && h("small", {}, "Contextual AI is off. Use Match to add a rule. Descriptions alone won’t sort mail."),
+		!display && !M.aiEnabled && h("small", {}, "Contextual AI is off. Use Match to add a rule. Descriptions alone won’t sort mail."),
 		h("div", { class: "fl" }, h("span", { class: "lb" }, "Match"), field, value,
 			h("div", { class: "split-actions" }, btn("Use", () => append(""), "sm"), btn("And", () => append("and"), "sm"), btn("Or", () => append("or"), "sm"))),
-		h("div", { class: "fl" }, h("span", { class: "lb" }, "Rule"), expression),
+		h("div", { class: "fl" }, h("span", { class: "lb" }, display ? "Display rule" : "Rule"), expression),
 		h("small", {}, 'Examples include from:@example.org and subject:"family trip".'),
+	];
+}
+
+const conditionFields = [
+	["from", "From address", "name@example.org"],
+	["domain", "Sender domain", "example.org"],
+	["sender", "Sender contains", "Name or address"],
+	["subject", "Subject contains", "Family trip"],
+	["to", "To", "family@example.org"],
+	["cc", "Cc", "family@example.org"],
+	["list", "List ID", "updates.example.org"],
+];
+
+function conditionError(field, value) {
+	const v = value.trim();
+	if (!v) return "";
+	const domain = (d) => d.split(".").every((part) => /^[\p{L}\p{Nd}-]{1,63}$/u.test(part) && !part.startsWith("-") && !part.endsWith("-"));
+	if (field === "domain" && !domain(v.replace(/^@/, ""))) return "Enter a domain like example.org.";
+	if (["from", "to", "cc"].includes(field)) {
+		const parts = v.split("@");
+		if (parts.length !== 2 || !parts[0] || /[\s<>,]/.test(parts[0]) || !domain(parts[1])) return "Enter a full email address.";
+	}
+	if (field === "list" && (v.endsWith("@") || /^[@.]+$/.test(v))) return "Enter a list ID.";
+	return "";
+}
+
+function validConditions() {
+	return document.querySelector(".conditions input:invalid")?.reportValidity() !== false;
+}
+
+// Only break simple, flat expressions into editable fields. Anything more complex
+// stays intact, including parentheses, negation and mixed operators.
+function readConditions(rule) {
+	const custom = { join: "or", rows: [{ field: "expression", value: rule }] };
+	const rows = [];
+	let join = "";
+	const term = /(from|sender|subject|to|cc|list):("(?:[^"\\]|\\["\\])+"|[^\s()"]+)(?: (or|and) |$)/gy;
+	while (term.lastIndex < rule.length) {
+		const m = term.exec(rule);
+		if (!m || m[3] && (join && join !== m[3] || term.lastIndex === rule.length))
+			return custom;
+		join = m[3] || join;
+		const value = m[2].startsWith('"') ? m[2].slice(1,-1).replace(/\\(["\\])/g, "$1") : m[2];
+		if (value !== value.trim() || /[\r\n]/.test(value)) return custom;
+		const domain = m[1] === "from" && value.startsWith("@");
+		const row = { field: domain ? "domain" : m[1], value: domain ? value.slice(1) : value };
+		if (domain && (!row.value || row.value.startsWith("@")) || conditionError(row.field, row.value)) return custom;
+		rows.push(row);
+	}
+	return { join: join || "or", rows };
+}
+
+function conditionRule({ join, rows }) {
+	const filled = rows.filter((r) => r.value.trim());
+	return filled.map(({ field, value }) => {
+		if (field === "expression") return filled.length === 1 ? value : "(" + value + ")";
+		const v = value.trim();
+		const text = field === "domain" ? "@" + v.replace(/^@/, "") : v;
+		return (field === "domain" ? "from" : field) + ":" + (/[()\s"\\]/.test(text) ? JSON.stringify(text) : text);
+	}).join(" " + join + " ");
+}
+
+function conditionEditor(d, key, label) {
+	const group = h("div", { class: "conditions", role: "group", "aria-label": label });
+	const read = () => d.overrides?.[key] || "";
+	let model = readConditions(read());
+	function update() {
+		const rule = conditionRule(model);
+		if (rule) d.overrides = { ...d.overrides, [key]: rule };
+		else if (d.overrides) {
+			delete d.overrides[key];
+			if (!Object.keys(d.overrides).length) delete d.overrides;
+		}
+		if (!sheet) dirty = true;
+		clearSplitPreview();
+	}
+	function draw() {
+		if (!model.rows.length) model.rows.push({ field: "from", value: "" });
+		const custom = model.rows.length === 1 && model.rows[0].field === "expression";
+		const rows = model.rows.map((row, i) => {
+			const prefix = label + " " + (i + 1);
+			const remove = btn("Remove", () => {
+				model.rows.splice(i, 1);
+				update();
+				draw();
+			}, "sm");
+			remove.setAttribute("aria-label", "Remove " + prefix);
+			const edit = (e) => {
+				row.value = e.target.value;
+				e.target.setCustomValidity(conditionError(row.field, row.value));
+				update();
+				if (custom) group.querySelector(".switch-mode").disabled = readConditions(read()).rows[0]?.field === "expression";
+			};
+			if (row.field === "expression") return h("div", { class: "condition" },
+				h("textarea", { class: "mono", "aria-label": prefix + " expression", value: row.value, maxlength: "2048", spellcheck: "false", oninput: edit }), remove);
+			const value = h("input", { "aria-label": prefix + " value", value: row.value, autocapitalize: "off", spellcheck: "false", oninput: edit,
+				placeholder: conditionFields.find(([key]) => key === row.field)[2] });
+			const field = h("select", { "aria-label": prefix + " field", onchange: (e) => {
+				row.field = e.target.value;
+				value.placeholder = conditionFields.find(([key]) => key === row.field)[2];
+				value.setCustomValidity(conditionError(row.field, row.value));
+				update();
+			} }, conditionFields.map(([k, name]) => h("option", { value: k, selected: row.field === k }, name)));
+			return h("div", { class: "condition" }, field, value, model.rows.length > 1 && remove);
+		});
+		group.replaceChildren(h("div", { class: "condition-head" }, h("b", {}, label),
+			model.rows.length > 1 && h("select", { "aria-label": label + " matching", onchange: (e) => { model.join = e.target.value; update(); } },
+				h("option", { value: "or", selected: model.join === "or" }, "Match any"),
+				h("option", { value: "and", selected: model.join === "and" }, "Match all")),
+			btn("Add condition", () => { model.rows.push({ field: "from", value: "" }); draw(); group.querySelector(".condition:last-child input").focus(); }, "sm"),
+			btn(custom ? "Use fields" : "Edit expression", () => {
+				if (!validConditions()) return;
+				model = custom ? readConditions(read()) : { join: "or", rows: [{ field: "expression", value: read() }] };
+				draw();
+			}, "sm switch-mode", custom && readConditions(read()).rows[0]?.field === "expression")),
+			...rows);
+	}
+	draw();
+	return group;
+}
+
+function sortingRules(d) {
+	return [
+		h("div", { class: "sh" }, "Sorting rules"),
+		h("p", { class: "m" }, "Rules run before the model. Never include wins within this split. Important still takes priority in your inbox."),
+		conditionEditor(d, "always", "Always include"),
+		conditionEditor(d, "never", "Never include"),
+		h("div", { class: "sh" }, "Model guidance"),
+		!M.aiEnabled && h("p", { class: "m" }, "Descriptions apply when contextual AI is on."),
 	];
 }
 
@@ -536,7 +680,7 @@ function splitView(s) {
 			undoSplitButton(),
 			conflict && btn("Reload settings", () => { splitDraft = null; clearSplitPreview(); err = ""; render(); }),
 
-			btn("Save", () => act(async () => {
+			btn("Save", () => validConditions() && act(async () => {
 				if (d.overrides && !d.overrides.always && !d.overrides.never) delete d.overrides;
 				await saveSplits(merged(), splitDraftState);
 				splitDraft = null;
@@ -547,20 +691,21 @@ function splitView(s) {
 			conflict && h("p", { class: "err" }, "Settings changed elsewhere. Copy your edits before reloading."),
 			fl("Enabled", tg(d.enabled !== false, "Enable this split", () => { d.enabled = d.enabled === false; render(); })),
 			fl("Name", h("input", { class: "c1", value: d.name, maxlength: "80", "aria-label": "Split name", oninput: (e) => { d.name = e.target.value; } })),
-			ruleEditor(d),
-			isCat && fl("Exclusive", tg(d.onlyHere, "Prefer over nonexclusive matches", () => { d.onlyHere = !d.onlyHere; render(); }), h("small", {}, "Hide other nonexclusive category matches")),
+			isCat ? sortingRules(d) : ruleEditor(d),
 			isCat && fl("What goes here", h("textarea", { class: "c1", value: d.description || "", maxlength: "600", placeholder: "Describe in plain English what emails belong in this split", "aria-label": "What goes here", oninput: (e) => { d.description = e.target.value; } })),
 			isCat && fl("Keep out", h("textarea", { class: "c1", value: d.exclude || "", maxlength: "400", placeholder: "Optional: what should stay out of this split", "aria-label": "Keep out", oninput: (e) => { d.exclude = e.target.value; } })),
+			isCat && h("div", { class: "sh" }, "Priority and protection"),
 			isCat && fl("Default importance", seg([["normal", "Normal"], ["low", "Low"]], d.defaultImportance || "normal", (v) => { d.defaultImportance = v; render(); }, "Default importance")),
 			isCat && fl("Promote urgent", tg(d.allowActionRequired !== false, "Promote action-required emails to Important", () => { d.allowActionRequired = !(d.allowActionRequired !== false); render(); }), h("small", {}, "Action-required mail can surface in Important")),
 			isCat && fl("Protect routing", tg(d.protectFromRouting !== false, "Protect from auto-routing", () => { d.protectFromRouting = !(d.protectFromRouting !== false); render(); }), h("small", {}, "Never auto-forward or auto-dispose")),
+			h("div", { class: "sh" }, "Display"),
+			isCat && fl("Exclusive", tg(d.onlyHere, "Prefer over nonexclusive matches", () => { d.onlyHere = !d.onlyHere; render(); }), h("small", {}, "Hide other nonexclusive category matches")),
 			fl("Mac", seg(pres, d.mac, (v) => { d.mac = v; render(); }, "Mac presentation")),
 			fl("iPhone", seg(pres, d.iPhone, (v) => { d.iPhone = v; render(); }, "iPhone presentation")),
-			isCat && h("details", { class: "ov", open: !M.aiEnabled },
-				h("summary", {}, "Rule overrides (exclusions take priority)"),
-				isCat && fl("Always include", h("input", { class: "c1 mono", value: (d.overrides && d.overrides.always) || "", placeholder: "e.g. list:announcements.example.org", oninput: (e) => { d.overrides = Object.assign({}, d.overrides, { always: e.target.value || undefined }); } })),
-				isCat && fl("Never include", h("input", { class: "c1 mono", value: (d.overrides && d.overrides.never) || "", placeholder: "e.g. from:@promo.example", oninput: (e) => { d.overrides = Object.assign({}, d.overrides, { never: e.target.value || undefined }); } })),
-			),
+			isCat && h("details", { class: "ov" },
+				h("summary", {}, "Advanced display rule"),
+				h("p", { class: "m" }, "Controls which threads appear here. Keep the category mapping to see mail sorted into this split."),
+				ruleEditor(d, undefined, true)),
 			isCat && [
 				h("div", { class: "sh", style: { display: "flex", alignItems: "center", justifyContent: "space-between" } },
 					"Rollups",
@@ -844,7 +989,7 @@ const VIEWS = {
 					const res = await jmap("Triage/retriage", { force: true, contextual: M.aiEnabled });
 					notice = res.queued ? "Re-sorting Inbox in background" : "Re-sort already running";
 				}),
-				btn("New split", () => { sheet = { kind: "newSplit", name: "", description: "", exclude: "", rule: "" }; render(); const inp = document.querySelector(".sheet input"); if (inp) inp.focus(); }, "pri", M.splits.length >= 25),
+				btn("New split", () => { sheet = { kind: "newSplit", name: "", description: "", exclude: "" }; render(); const inp = document.querySelector(".sheet input"); if (inp) inp.focus(); }, "pri", M.splits.length >= 25),
 			],
 			body: [
 				M.unknownForwards > 0 && h("div", { class: "sh" }, "Unconfirmed forwards (" + M.unknownForwards + ")"),
@@ -855,13 +1000,14 @@ const VIEWS = {
 						h("small",{},f.ruleId + " · " + new Date(f.at).toLocaleString() + " · " + f.emailId)),
 					armed("Dismiss", "Dismiss without resending", () => call("POST","/admin/api/forwards/dismiss",{emailId:f.emailId,ruleId:f.ruleId,destination:f.destination,at:f.at})))),
 				h("div", { class: "sh" }, "Splits"),
-				h("p", { class: "m" }, "Select a split to edit its rules and rollups. Turning it off keeps your settings and leaves mail in your inbox."),
+				h("p", { class: "m" }, "Courier checks enabled splits in order. The first matching Always include rule wins. Save for new mail or use Re-sort Inbox for existing mail."),
 				(M.presets || []).filter((p) => !M.splits.some((s) => s.id === p.id)).map((p) =>
 					btn("Add " + p.name, () => act(() => saveSplits(M.splits.concat([p]))), "sm", M.splits.length >= 25)),
 				M.splits.map((s, idx) => h("div", { class: "r split-line" },
 					tg(s.enabled !== false, s.name, () => act(() => saveSplits(M.splits.map((x) => x === s ? { ...s, enabled: s.enabled === false } : x)))),
 					h("a", { class: "c1 split-info", href: "#mail/sorting/" + encodeURIComponent(s.id) },
 						h("b", {}, s.name),
+						(s.overrides?.always?.trim() || s.overrides?.never?.trim()) && h("span", { class: "tag hi" }, "Rules"),
 						s.mac === "hidden" && s.iPhone === "hidden" && h("span", { class: "tag" }, "Hidden on both devices"),
 						s.rollups && s.rollups.length ? [" ", h("span", { class: "tag" }, s.rollups.length + (s.rollups.length === 1 ? " rollup" : " rollups"))] : null,
 						s.description && h("div", { class: "m cut" }, s.description)),
@@ -1232,12 +1378,13 @@ const SHEETS = {
 	},
 	newSplit: () => {
 		const s = sheet;
-		const create = () => s.name.trim() && act(async () => {
+		const create = () => s.name.trim() && validConditions() && act(async () => {
 			const id = splitSlug(s.name, M.splits);
 			const next = M.splits.concat([{
 				id,
 				name: s.name.trim(),
-				rule: (s.rule || "").trim() || "category:" + id,
+				rule: "category:" + id,
+				...(s.overrides ? { overrides: s.overrides } : {}),
 				kind: "category",
 				enabled: true,
 				onlyHere: true,
@@ -1259,7 +1406,7 @@ const SHEETS = {
 			oninput: (e) => { s.name = e.target.value; add.disabled = !s.name.trim(); } });
 		return sheetBox("New split", [
 			h("div", { class: "fl" }, h("span", { class: "lb" }, "Name"), name),
-			ruleEditor(s),
+			sortingRules(s),
 			h("div", { class: "fl" }, h("span", { class: "lb" }, "What goes here"), h("textarea", { class: "c1", value: s.description, maxlength: "600", placeholder: "Describe in plain English what emails belong here", oninput: (e) => { s.description = e.target.value; } })),
 			h("div", { class: "fl" }, h("span", { class: "lb" }, "Keep out"), h("textarea", { class: "c1", value: s.exclude, maxlength: "400", placeholder: "Optional exclusions", oninput: (e) => { s.exclude = e.target.value; } })),
 		], add);

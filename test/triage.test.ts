@@ -398,12 +398,11 @@ describe("triage rules", () => {
 
 		const ownLink = input(
 			["From: <cloud@household.test>", "Subject: Sign in to Coolify"],
-			"Click to sign in.",
+			"Click to sign in: https://cloud.household.test/login?token=abc",
 			{
 				authFrom: "cloud@household.test",
 				own: OWN,
 				primaryDomain: PRIMARY_DOMAIN,
-				loginLink: true,
 			},
 		);
 		expect(classify(ownLink)).toMatchObject({

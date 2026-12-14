@@ -16,6 +16,7 @@ import {
 	loginSenderPrior,
 	recordTriage,
 	runTriage,
+	upsertTriage,
 } from "../src/triage";
 import { classify, keyFacts } from "../src/triage/rules";
 import { isEmbeddingEligible } from "../src/triage/semantic";
@@ -300,13 +301,18 @@ describe("Login expiry, feedback signals, and Workers AI privacy veto", () => {
 			const probFacts = keyFacts(
 				probParsed,
 				"hello@news.example.com",
-				[],
-				{},
 				detectLogin(probParsed, { authFrom: "hello@news.example.com", raw: probBytes }),
 			);
 
 			// Expire the Sure login email.
 			store.tx(() => expireLoginEmail(store, sureId, true));
+			store.tx(() =>
+				upsertTriage(
+					store,
+					sureId,
+					runTriage(store, subParsed, OWN, [], [], "", sureId, undefined, subBytes),
+				),
+			);
 			const afterExpire = store.one<{ importance: string; category: string }>(
 				"SELECT importance, category FROM triage WHERE email_id = ?",
 				sureId,
@@ -319,6 +325,18 @@ describe("Login expiry, feedback signals, and Workers AI privacy veto", () => {
 				sureId,
 				inbox,
 			);
+
+			// A stale expiry from an earlier classification must never mark ordinary mail read.
+			expect(store.tx(() => expireLoginEmail(store, probId, true))).toBe(false);
+			expect(
+				store.one("SELECT keyword FROM email_keyword WHERE email_id=? AND keyword='$seen'", probId),
+			).toBeUndefined();
+
+			// Explicit use of a Probable chip still marks it read.
+			expect(store.tx(() => expireLoginEmail(store, probId, true, "used"))).toBe(true);
+			expect(
+				store.one("SELECT keyword FROM email_keyword WHERE email_id=? AND keyword='$seen'", probId),
+			).toBeDefined();
 
 			// Alert reason verifies Sure code bypasses mute.
 			const reason = alertReason(store, subParsed, { loginCode: true });

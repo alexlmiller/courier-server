@@ -8,6 +8,7 @@ import { ADMIN_JS } from "../src/admin/app";
 import { directory } from "../src/household/model";
 import { mailbox } from "../src/household/runtime";
 import worker from "../src/index";
+import { parseSplitRule } from "../src/triage/splits";
 import { authenticator } from "./helpers";
 
 const TEAM = "test.cloudflareaccess.com";
@@ -593,6 +594,67 @@ it("publishes reviewed app links to members without granting server access", asy
 	admin = await browser();
 	await approve(await change(defaults, version + 2));
 	expect(await (await admin("api/state")).json()).toMatchObject({ appLinks: defaults });
+});
+
+it("builds hard sorting rules from fields without treating subject text as rule syntax", () => {
+	type Condition = { field: string; value: string };
+	type Group = { join: "and" | "or"; rows: Condition[] };
+	const { readConditions, conditionRule, conditionError } = new Function(
+		`${ADMIN_JS.slice(
+			ADMIN_JS.indexOf("const conditionFields ="),
+			ADMIN_JS.indexOf("function conditionEditor("),
+		)};return { readConditions, conditionRule, conditionError }`,
+	)() as {
+		readConditions(rule: string): Group;
+		conditionRule(group: Group): string;
+		conditionError(field: string, value: string): string;
+	};
+
+	expect(conditionError("from", "lee@example.org")).toBe("");
+	expect(conditionError("domain", "@example.org")).toBe("");
+	expect(conditionError("domain", "lee@example.org")).toBeTruthy();
+	expect(conditionError("from", "lee")).toBeTruthy();
+	expect(conditionError("to", "lee@invalid..example")).toBeTruthy();
+
+	const subject = 'Review (today) "A\\B" or from:@other.example';
+	const group: Group = {
+		join: "and",
+		rows: [
+			{ field: "domain", value: "@sign.example" },
+			{ field: "subject", value: subject },
+			{ field: "from", value: " " },
+		],
+	};
+	const compiled = conditionRule(group);
+	expect(parseSplitRule(compiled)).toEqual({
+		kind: "and",
+		left: { kind: "term", key: "from", value: "@sign.example" },
+		right: { kind: "term", key: "subject", value: subject.toLowerCase() },
+	});
+	expect(readConditions(compiled)).toEqual({
+		join: "and",
+		rows: [{ field: "domain", value: "sign.example" }, group.rows[1]],
+	});
+	for (const rule of [
+		'from:lee@example.org or sender:"Lee Smith" or list:family.example',
+		"to:family@example.org and cc:lee@example.org",
+		"",
+	]) {
+		expect(conditionRule(readConditions(rule))).toBe(rule);
+	}
+	for (const rule of [
+		'list:news.example or ((from:@sign.example or from:@notice.example) and subject:"please sign")',
+		"subject:shipping and from:@shop.example or list:updates.example",
+		'not subject:"weekly update"',
+		'subject:" leading space"',
+		"from:known or to:me",
+	]) {
+		const model = readConditions(rule);
+		expect(model.rows).toEqual([{ field: "expression", value: rule }]);
+		expect(conditionRule(model)).toBe(rule);
+		model.rows.push({ field: "from", value: "lee@example.org" });
+		expect(conditionRule(model)).toBe(`(${rule}) or from:lee@example.org`);
+	}
 });
 
 it("explains rule-based sorting only when contextual AI is off", () => {

@@ -91,16 +91,12 @@ A message alerts only when it is ingested as non-junk and its single From addres
 in our trusted Authentication-Results. The first
 rule that matches decides (`src/push/policy.ts`):
 
-1. **Quiet override:** the Setting `alerts.senderOverrides` ([settings](settings.md)) maps an
-   address or `@domain` to `"alert"` or `"quiet"`, compared case-insensitively; the address wins
-   over the domain. `"quiet"`
-   silences everything from that sender, codes included.
-2. **Code:** subject or preview has a code word (code, verification, sign-in, 2FA, …) and a
-   code-like token (4–8 digits, or `ABC-123` style). Kind `code`, time-sensitive.
-3. **Sign-in link:** triage found a `loginLink` fact ([sign-in links](triage.md#sign-in-links)).
-   Kind `link`, time-sensitive. GitHub notifications and Grafana alerts (From a `grafana.com` or
-   `grafana.net` host, or a subject starting `[FIRING:n]` or `[RESOLVED]`) are never `code` or
-   `link`.
+1. A `Sure` sign-in code triggers a time-sensitive `code` alert.
+2. A `Sure` [sign-in link](triage.md#sign-in-links) triggers a time-sensitive `link`
+   alert. Both checks apply to all senders.
+3. **Quiet override**. The [setting](settings.md) `alerts.senderOverrides` maps an address
+   or `@domain` to `"alert"` or `"quiet"`. The address wins over the domain. `"quiet"`
+   silences the remaining alerts.
 4. **Alert override:** `"alert"` in the same Setting. Kind `override`.
 5. **Contact:** a send to the sender (any case) was accepted
    ([outbound](outbound.md#emailsubmission-properties)), and the message isn't bulk

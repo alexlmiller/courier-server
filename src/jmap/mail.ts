@@ -35,7 +35,7 @@ import {
 	partBytes,
 	partsBytes,
 } from "../mailcore";
-import { loginLinks } from "../push/links";
+import { type LoginAnchor, loginAnchors } from "../push/links";
 import {
 	clearArchived,
 	clearOwedEmail,
@@ -2810,7 +2810,7 @@ export async function emailImport(ctx: MailContext, args: Args): Promise<Args> {
 		parsed: ParsedEmail;
 		blobId: string;
 		copied: boolean;
-		links: string[];
+		links: LoginAnchor[];
 	}[] = [];
 	// Every entry's parse is held until the transaction, so one call holds at most
 	// MAX_GET_PARSED_BYTES of them (the first entry always).
@@ -2842,7 +2842,10 @@ export async function emailImport(ctx: MailContext, args: Args): Promise<Args> {
 				notCreated[cid] = { type: "invalidEmail" };
 				continue;
 			}
-			const links = loginLinks(bytes, parsed);
+			const links = loginAnchors(bytes, parsed);
+			parsedBytes += utf8Length(JSON.stringify(links));
+			if (parsedBytes > MAX_GET_PARSED_BYTES && prepared.length > 0)
+				throw new MethodError("requestTooLarge", "import fewer messages");
 			// A part of another message (an attached .eml) gets its own blob, so the import keeps its
 			// bytes after that message is destroyed and collected.
 			const copied = !!splitPartBlobId(source);

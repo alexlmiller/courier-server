@@ -1,18 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Sign-in links ("magic links") in a new message, for the `loginLink` key fact and the `link`
 // alert (docs/extensions/apns.md). Read from the decoded body parts; never fetched (AGENTS.md).
-import { trustedAuthResults } from "../account/spam";
 import { htmlBodies, type ParsedEmail } from "../mailcore";
 
-/** Subject words of a message that may carry a sign-in link (the preview would match newsletters). */
-export const LINK_WORDS =
-	/\b(sign[- ]?in|log[- ]?in|magic link|verify|verification|confirm|activate|one[- ]time link|access link)\b/i;
-/** Words in an anchor's text or a URL's path that mark it as the sign-in link itself. */
-const ANCHOR_WORDS =
-	/\b(sign[- ]?in|log[- ]?in|magic|verify|confirm|activate|access|continue|open)\b|^\s*(?:click here|here)\s*$/i;
-const PATH_WORDS = /(sign[-_]?in|log[-_]?in|magic|verify|confirm|activate|auth|token|session|otp)/i;
 const MAX_LINK = 1024;
-const MAX_LINKS = 2;
 /** HTML scanned per message, across all its HTML parts. */
 const MAX_HTML = 256 * 1024;
 /** Anchors examined per message. */
@@ -41,15 +32,6 @@ export function cleanLink(href: string): string | null {
 	}
 	if (u.protocol !== "https:" || !u.hostname || u.username || u.password) return null;
 	return u.toString();
-}
-
-/** The link's path names a sign-in step. The host and query don't count. */
-function signInPath(link: string): boolean {
-	try {
-		return PATH_WORDS.test(new URL(link).pathname);
-	} catch {
-		return false;
-	}
 }
 
 /** The quoted or bare `href` value in an `<a` tag's attribute text, or null. */
@@ -112,54 +94,22 @@ export function anchors(html: string): { href: string; text: string }[] {
 	return out;
 }
 
-/**
- * Up to two sign-in links, or none when the subject doesn't read like a sign-in message or the
- * message didn't pass DMARC. A hint only: it never throws.
- */
-export function loginLinks(raw: Uint8Array, parsed: ParsedEmail): string[] {
-	// A hint for alerts only: a bad message must never block ingest.
+export type LoginAnchor = { href: string; text: string };
+
+/** Carry bounded HTML evidence across the queue boundary. Only the account
+ * decides whether a URL is a login, using the same detector as re-triage. */
+export function loginAnchors(raw: Uint8Array, parsed: ParsedEmail): LoginAnchor[] {
+	if (!parsed.htmlBody.length) return [];
+	const found: LoginAnchor[] = [];
 	try {
-		return findLinks(raw, parsed);
+		for (const html of htmlBodies(raw, MAX_HTML)) {
+			for (const a of anchors(html)) {
+				if (a.href.length <= MAX_LINK) found.push(a);
+				if (found.length >= MAX_ANCHORS) return found;
+			}
+		}
 	} catch {
-		return [];
+		// The detector can still inspect plain text.
 	}
-}
-
-/** Strips punctuation that ends the sentence around a plain-text URL. */
-function trimTrailing(url: string): string {
-	return url.replace(/[.,;:!?*'"]+$/, "");
-}
-
-function findLinks(raw: Uint8Array, parsed: ParsedEmail): string[] {
-	if (!LINK_WORDS.test(parsed.subject ?? "")) return [];
-	// Only authenticated mail gets a `loginLink` fact; skip the scan for anything else.
-	if (trustedAuthResults(parsed)?.dmarc !== "pass") return [];
-	const found: string[] = [];
-	const add = (href: string) => {
-		const link = cleanLink(href);
-		if (link && found.length < MAX_LINKS && !found.includes(link)) found.push(link);
-	};
-	const anchorWords = (a: { href: string; text: string }) => {
-		if (ANCHOR_WORDS.test(a.text)) return true;
-		const link = cleanLink(a.href);
-		return !!link && signInPath(link);
-	};
-	if (parsed.htmlBody.length) {
-		let html: string[] = [];
-		try {
-			html = htmlBodies(raw, MAX_HTML);
-		} catch {
-			// No HTML to read; the plain text below still counts.
-		}
-		for (const h of html) for (const a of anchors(h)) if (anchorWords(a)) add(a.href);
-	}
-	if (!found.length)
-		for (const m of parsed.searchText
-			.slice(0, 16_384)
-			.matchAll(/https:\/\/[^\s<>"')\]]{1,1024}/g)) {
-			const url = trimTrailing(m[0]);
-			const link = cleanLink(url);
-			if (link && signInPath(link)) add(url);
-		}
 	return found;
 }

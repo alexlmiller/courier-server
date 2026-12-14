@@ -14,9 +14,10 @@ import {
 	whyLine,
 } from "../src/push/alert";
 import { startsIn } from "../src/push/event";
-import { cleanLink, loginLinks } from "../src/push/links";
+import { cleanLink, loginAnchors } from "../src/push/links";
 import { alertReason, levelAllows } from "../src/push/policy";
 import { runTriage } from "../src/triage";
+import { loginLinks } from "./loginFixtures";
 
 const AUTH = "Authentication-Results: mx.cloudflare.net; dmarc=pass header.from=example.com";
 
@@ -37,12 +38,14 @@ function mime(headers: string[], body: string, html = false): Uint8Array {
 }
 
 const MAGIC_HTML =
-	'<p>Hi!</p><a href="https://acme.example/help">Help</a> <a class="btn" href="https://acme.example/auth/magic?t=abc&amp;u=1"><b>Sign in to Acme</b></a>';
+	'<p>Hi!</p><a href="https://acme.example.com/help">Help</a> <a class="btn" href="https://acme.example.com/auth/magic?t=abc&amp;u=1"><b>Sign in to Acme</b></a>';
 
 describe("sign-in links", () => {
 	it("finds the sign-in anchor in HTML and only https links without userinfo", () => {
 		const raw = mime(["Subject: Your magic link for Acme", AUTH], MAGIC_HTML, true);
-		expect(loginLinks(raw, parseEmail(raw))).toEqual(["https://acme.example/auth/magic?t=abc&u=1"]);
+		expect(loginLinks(raw, parseEmail(raw))).toEqual([
+			"https://acme.example.com/auth/magic?t=abc&u=1",
+		]);
 		expect(cleanLink("http://acme.example/login")).toBeNull();
 		expect(cleanLink("https://user:pw@acme.example/login")).toBeNull();
 		expect(cleanLink(`https://acme.example/${"x".repeat(1100)}`)).toBeNull();
@@ -51,13 +54,23 @@ describe("sign-in links", () => {
 	it("falls back to a plain-text URL and ignores mail that isn't about signing in", () => {
 		const text = mime(
 			["Subject: Log in to Acme", AUTH],
-			"Use this link: https://acme.example/login/verify?token=xyz\r\nOr https://acme.example/blog",
+			"Use this link: https://acme.example.com/login/verify?token=xyz\r\nOr https://acme.example.com/blog",
 		);
 		expect(loginLinks(text, parseEmail(text))).toEqual([
-			"https://acme.example/login/verify?token=xyz",
+			"https://acme.example.com/login/verify?token=xyz",
 		]);
-		const news = mime(["Subject: Our December news", AUTH], MAGIC_HTML, true);
-		expect(loginLinks(news, parseEmail(news))).toEqual([]);
+		for (const [subject, body] of [
+			["Our December news", MAGIC_HTML],
+			["Your monthly statement", '<a href="https://acme.example.com/login">Sign in</a>'],
+			["Confirm your order", '<a href="https://acme.example.com/confirm?token=abc">Confirm</a>'],
+			[
+				"Our December news",
+				'<a href="https://acme.example.com/news?token=abc">Continue to article</a>',
+			],
+		] as const) {
+			const news = mime([`Subject: ${subject}`, AUTH], body, true);
+			expect(loginLinks(news, parseEmail(news)), subject).toEqual([]);
+		}
 	});
 
 	it("becomes a fact and a link alert only for authenticated mail", async () => {
@@ -65,17 +78,17 @@ describe("sign-in links", () => {
 			const store = new Store(state.storage, "alex");
 			const signed = mime(["Subject: Your magic link for Acme", AUTH], MAGIC_HTML, true);
 			const p = parseEmail(signed);
-			const t = runTriage(store, p, ["alex@household.test"], loginLinks(signed, p));
+			const t = runTriage(store, p, ["alex@household.test"], loginAnchors(signed, p));
 			expect(t).toMatchObject({ importance: "high", reason: "sign-in link" });
 			expect(t.facts).toContainEqual({
 				kind: "loginLink",
-				value: "https://acme.example/auth/magic?t=abc&u=1",
+				value: "https://acme.example.com/auth/magic?t=abc&u=1",
 			});
 			expect(alertReason(store, p, { loginLink: true, important: true })).toBe("link");
 
 			const forged = mime(["Subject: Your magic link for Acme"], MAGIC_HTML, true);
 			const f = parseEmail(forged);
-			const ft = runTriage(store, f, ["alex@household.test"], loginLinks(forged, f));
+			const ft = runTriage(store, f, ["alex@household.test"], loginAnchors(forged, f));
 			expect(ft.facts.some((x) => x.kind === "loginLink")).toBe(false);
 			expect(alertReason(store, f, { loginLink: true })).toBeNull();
 		});
@@ -753,7 +766,7 @@ describe("sign-in links with bad entities", () => {
 		expect(cleanLink("https://acme.example/login?t=&#99999999999;")).not.toBeNull();
 		const raw = mime(
 			["Subject: Your magic link for Acme", AUTH],
-			'<a href="https://acme.example/auth/magic?t=&#x110000;">Sign in</a>',
+			'<a href="https://acme.example.com/auth/magic?t=&#x110000;">Sign in</a>',
 			true,
 		);
 		expect(() => loginLinks(raw, parseEmail(raw))).not.toThrow();

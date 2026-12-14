@@ -5,9 +5,10 @@
 //   - "probable": moderate evidence (or unauthenticated / subscribe confirmation) -> copy/open chip only
 //   - "none": ignored
 
-import { htmlBodies, type ParsedEmail } from "../mailcore";
-import { anchors, cleanLink } from "../push/links";
+import type { ParsedEmail } from "../mailcore";
+import { cleanLink, type LoginAnchor, loginAnchors } from "../push/links";
 import { domainOf, isBulk } from "../push/policy";
+import { noticeKind } from "./notices";
 
 export type LoginTier = "sure" | "probable" | "none";
 export type LoginLinkKind = "signIn" | "verify" | "reset" | "subscribe";
@@ -37,12 +38,12 @@ export interface LoginDetectOptions {
 	authFrom: string | null;
 	/** Raw MIME bytes when available (used to inspect HTML anchor text for links). */
 	raw?: Uint8Array | undefined;
+	anchors?: readonly LoginAnchor[] | undefined;
 	/** Per-sender prior from historical `code_used` / `is_a_code` / `not_a_code` signals (-3..+3). */
 	senderPrior?: number | undefined;
 }
 
 const MAX_BODY_CHARS = 8192;
-const MAX_HTML_BYTES = 256 * 1024;
 const MAX_LINKS = 2;
 
 const SURE_BAR = 6;
@@ -268,7 +269,7 @@ function detectCode(
 		const boundSentence =
 			LOGIN_PHRASE.test(sentence) ||
 			(isSixDigits &&
-				/\b(?:enter|type|use) \d{6} (?:on|in|at) (?:the |your )?(?:sign[- ]?in|log[- ]?in|verification)\b/i.test(
+				/\b(?:enter|type|use) \d{6} (?:(?:on|in|at) (?:the |your )?(?:sign[- ]?in|log[- ]?in|verification|reset screen)|to (?:finish )?signing in)\b/i.test(
 					sentence,
 				));
 		const subjectBesidePhrase = inSubject && CODE_KEYWORD.test(subject);
@@ -280,7 +281,7 @@ function detectCode(
 		} else if (CODE_KEYWORD.test(near3) || CODE_KEYWORD.test(subject)) {
 			// Weak/loose login mention nearby (not tightly bound to the token).
 			score += 1;
-		}
+		} else continue; // Numeric IDs, brevity and sender history alone are not code evidence.
 
 		if (hasExpirySafety) score += 2;
 		if (isSixDigits) score += 2;
@@ -364,13 +365,13 @@ const VERIFY_RE =
 	/\b(?:verify\s+(?:your\s+)?(?:email|account|address)|confirm\s+(?:your\s+)?(?:email|account|address)|activate\s+(?:your\s+)?account|complete\s+(?:your\s+)?(?:registration|sign[- ]?up))\b/i;
 
 const SIGNIN_ACTION_TEXT =
-	/\b(?:sign[- ]?in|log[- ]?in|magic\s+link|verify|confirm(?:\s+your\s+email)?|activate|approve\s+sign[- ]?in|reset\s+(?:your\s+)?password|continue\s+to|access\s+your\s+account|open\s+link)\b/i;
+	/\b(?:sign[- ]?in|log[- ]?in|magic\s+link|approve\s+(?:your\s+)?sign[- ]?in|reset\s+(?:your\s+)?password|access\s+your\s+account)\b/i;
 
-const LINK_PATH_OR_QUERY =
-	/(?:^|[/?&_=-])(?:(?:sign[-_]?in|log[-_]?in|magic|verify|confirm|activate|reset[-_]?password|auth\/callback|oauth|sso|otp)(?=$|[/?&_=.-])|(?:token|code|otp|login_token|magic_token)=)/i;
+const LINK_PATH =
+	/(?:^|\/)(?:sign[-_]?in|log[-_]?in|magic(?:[-_]?link)?|reset[-_]?password|auth\/callback|oauth|sso|otp|login_token|magic_token)(?=$|[/.])/i;
 
 const SUBJECT_LOGIN_PHRASE =
-	/\b(?:sign[- ]?in|log[- ]?in|magic\s+link|verify|verification|confirm|activate|reset\s+(?:your\s+)?password|password\s+reset|one[- ]time\s+link|access\s+link|approve\s+sign[- ]?in)\b/i;
+	/\b(?:sign[- ]?in|log[- ]?in|magic\s+link|verification\s+(?:code|link)|one[- ]time\s+link|access\s+link)\b/i;
 
 function hasHighEntropyToken(url: URL): boolean {
 	const check = (s: string): boolean => {
@@ -421,7 +422,7 @@ function trimTrailing(url: string): string {
 function detectLinks(
 	parsed: ParsedEmail,
 	bodyText: string,
-	raw: Uint8Array | undefined,
+	html: readonly LoginAnchor[],
 	authFrom: string | null,
 	senderPrior: number,
 ): { matches: LoginLinkMatch[]; totalLinks: number } {
@@ -435,14 +436,10 @@ function detectLinks(
 		rawCandidates.push({ url: cleaned, text: text.trim() });
 	};
 
-	if (raw && parsed.htmlBody.length) {
-		try {
-			for (const h of htmlBodies(raw, MAX_HTML_BYTES)) {
-				for (const a of anchors(h)) addCandidate(a.href, a.text);
-			}
-		} catch {
-			// Fall back to plain-text URLs.
-		}
+	for (const a of html) {
+		// An in-flight queue invocation during an upgrade can still supply bare URLs.
+		if (typeof a === "string") addCandidate(a, "");
+		else addCandidate(a.href, a.text);
 	}
 	for (const m of bodyText.slice(0, 16_384).matchAll(/https:\/\/[^\s<>"')\]]{1,1024}/g)) {
 		addCandidate(trimTrailing(m[0]), "");
@@ -470,7 +467,11 @@ function detectLinks(
 	const shortOnePurpose = bodyText.length <= 600 && totalLinks <= 3;
 	const soleProminent = nonHousekeeping.length === 1 && shortOnePurpose;
 	const hasExpirySafety = EXPIRY_SAFETY.test(`${subject}\n${bodyText}`);
-	const hasSubjectLogin = SUBJECT_LOGIN_PHRASE.test(subject);
+	const hasSubjectLogin =
+		SUBJECT_LOGIN_PHRASE.test(subject) ||
+		VERIFY_RE.test(subject) ||
+		RESET_RE.test(subject) ||
+		SUBSCRIBE_RE.test(subject);
 	const senderOrg = authFrom ? orgDomain(domainOf(authFrom)) : "";
 	const priorBoost = Math.max(-3, Math.min(3, senderPrior));
 
@@ -492,9 +493,35 @@ function detectLinks(
 
 		const actionMatch =
 			SIGNIN_ACTION_TEXT.test(c.text) ||
-			(hasSubjectLogin && /^\s*(?:click\s+here|here|continue|open)\s*$/i.test(c.text));
-		const pathMatch = LINK_PATH_OR_QUERY.test(`${c.parsedUrl.pathname}${c.parsedUrl.search}`);
+			VERIFY_RE.test(c.text) ||
+			SUBSCRIBE_RE.test(c.text) ||
+			(hasSubjectLogin &&
+				/^(?:click\s+here|here|continue|open|verify|confirm|activate)$/i.test(c.text));
+		const pathMatch =
+			LINK_PATH.test(c.parsedUrl.pathname) ||
+			(hasSubjectLogin &&
+				/(?:^|\/)(?:verify|confirm|activate|reset|token|auth)(?:[/.]|$)|[?&](?:token|code|otp|login_token|magic_token)=/i.test(
+					c.parsedUrl.pathname + c.parsedUrl.search,
+				));
 		const highEntropy = hasHighEntropyToken(c.parsedUrl);
+
+		// A footer can offer a static sign-in link even in an ordinary newsletter.
+		// For neutral subjects, require a challenge or one focused, tokenized action.
+		if (
+			!hasSubjectLogin &&
+			!VERIFY_RE.test(c.text) &&
+			!SUBSCRIBE_RE.test(c.text) &&
+			!RESET_RE.test(c.text)
+		) {
+			const focused =
+				soleProminent &&
+				!bulk &&
+				actionMatch &&
+				(highEntropy ||
+					(pathMatch &&
+						/[?&](?:token|code|otp|login_token|magic_token)=./i.test(c.parsedUrl.search)));
+			if (!focused && !hasExpirySafety) continue;
+		}
 
 		// Must have at least one link-specific auth signal so random single-link emails aren't flagged.
 		if (!actionMatch && !pathMatch && !(highEntropy && hasSubjectLogin)) continue;
@@ -560,13 +587,14 @@ function detectLinks(
  */
 export function detectLogin(parsed: ParsedEmail, opts: LoginDetectOptions): LoginDetection {
 	try {
+		if (noticeKind(parsed)) return { code: null, links: [], tier: "none", primaryKind: null };
 		const rawBody = parsed.searchText?.trim() ? parsed.searchText : parsed.preview;
 		const bodyText = stripQuotedAndFooter(rawBody);
 		const prior = opts.senderPrior ?? 0;
 		const { matches: links, totalLinks } = detectLinks(
 			parsed,
 			bodyText,
-			opts.raw,
+			opts.raw ? loginAnchors(opts.raw, parsed) : (opts.anchors ?? []),
 			opts.authFrom,
 			prior,
 		);

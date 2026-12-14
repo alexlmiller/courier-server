@@ -21,7 +21,6 @@ function baseInput(
 		threadParticipant: false,
 		override: null,
 		alertSender: false,
-		loginLink: false,
 		rcptTo: ["alex@household.test"],
 		own: ["alex@household.test", "alex@second.test", "team@second.test"],
 		primaryDomain: "household.test",

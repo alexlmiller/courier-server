@@ -580,7 +580,12 @@ export function loginSenderPrior(store: Store, sender: string): number {
  * Keeps `category = 'code'` so expired mixed-sender codes (e.g. Substack) never trigger
  * newsletter/Readwise auto-routing. Optionally marks `$seen`. Inside a transaction.
  */
-export function expireLoginEmail(store: Store, emailId: string, markRead = true): boolean {
+export function expireLoginEmail(
+	store: Store,
+	emailId: string,
+	markRead = true,
+	source: "timeout" | "used" = "timeout",
+): boolean {
 	if (!store.one("SELECT 1 AS x FROM email WHERE id = ?", emailId)) return false;
 	// Respect explicit user pin to Important.
 	if (
@@ -594,6 +599,8 @@ export function expireLoginEmail(store: Store, emailId: string, markRead = true)
 		"SELECT importance, category FROM triage WHERE email_id = ?",
 		emailId,
 	);
+	// A correction or rules upgrade can invalidate a pending expiry.
+	if (source === "timeout" && tr?.category !== "code") return false;
 	let changed = false;
 	const hadImportant = !!store.one(
 		"SELECT 1 AS x FROM email_keyword WHERE email_id = ? AND keyword = ?",
@@ -604,7 +611,7 @@ export function expireLoginEmail(store: Store, emailId: string, markRead = true)
 		store.run("DELETE FROM email_keyword WHERE email_id = ? AND keyword = ?", emailId, IMPORTANT);
 		changed = true;
 	}
-	if (tr && tr.category === "code" && tr.importance === "high") {
+	if (tr?.category === "code" && tr.importance === "high") {
 		store.run("UPDATE triage SET importance = 'normal' WHERE email_id = ?", emailId);
 		changed = true;
 	}
@@ -693,7 +700,7 @@ export const TRIAGE_CORRECTION: TypeDef = {
 					store.actor,
 				);
 			}
-			expireLoginEmail(store, emailId, true);
+			expireLoginEmail(store, emailId, true, "used");
 			return;
 		}
 		if (kind === "is-a-code") {

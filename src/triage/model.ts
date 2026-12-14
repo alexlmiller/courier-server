@@ -445,8 +445,12 @@ export function applyModel(
 	let modelVersion: number | null = null;
 	let modelProb: number | null = null;
 
-	// Category override at >= 0.8.
-	if (catPred.probability >= CATEGORY_THRESHOLD && catPred.category !== category) {
+	// Only a detected credential may create a login category or schedule expiry.
+	if (
+		catPred.category !== "code" &&
+		catPred.probability >= CATEGORY_THRESHOLD &&
+		catPred.category !== category
+	) {
 		category = catPred.category;
 		reason = `learned: ${category} (${catPred.probability.toFixed(2)})`;
 		modelVersion = models.version;

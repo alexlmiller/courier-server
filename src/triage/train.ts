@@ -376,7 +376,6 @@ function buildDatasets(
 			override: authFrom ? override(store, authFrom) : null,
 			senderCategory: isCategorySlug(rawSenderCat) ? rawSenderCat : null,
 			alertSender: authFrom ? listedSender(store, ALERT_SENDERS_KEY, authFrom) : false,
-			loginLink: false,
 			rcptTo: [...rcpts],
 			own: ownLower,
 			primaryDomain: primaryDomain.toLowerCase(),

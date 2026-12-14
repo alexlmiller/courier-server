@@ -7,7 +7,7 @@ import { parseInbound } from "../account/bounces";
 import { accountStub } from "../account/stub";
 import { mailbox } from "../household/runtime";
 import { MailcoreError } from "../mailcore";
-import { loginLinks } from "../push/links";
+import { loginAnchors } from "../push/links";
 import { contentHash } from "./dedupe";
 import type { IngestMessage } from "./types";
 
@@ -39,7 +39,7 @@ export async function handleIngestBatch(
 				}
 				throw e;
 			}
-			await account.ingest(receiptId, parsed, await contentHash(raw), loginLinks(raw, parsed));
+			await account.ingest(receiptId, parsed, await contentHash(raw), loginAnchors(raw, parsed));
 			msg.ack();
 		} catch (e) {
 			console.error("ingest failed", receiptId, e);

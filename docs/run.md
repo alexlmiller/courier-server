@@ -56,6 +56,15 @@ every 45 seconds while visible.
 
 </details>
 
+## Sorting
+
+Open **Mail → Sorting** in your account and choose a split. Use **Always include** for
+mail that belongs there and **Never include** for exceptions. If two splits claim the
+same message, the first enabled one wins. Important still takes priority.
+
+Rules work with hosted sorting off. Preview before saving. Use **Re-sort Inbox** to
+apply changes to existing mail. [How rules work](extensions/triage.md#sorting-rules)
+
 ## Google
 
 [Google setup and linking](google.md) covers the server’s Web client, each person’s

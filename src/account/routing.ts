@@ -11,7 +11,8 @@ import { type ParsedEmail, parseEmail, partBodyValue } from "../mailcore";
 import { isBulk, senderMatches } from "../push/policy";
 import type { TriageResult } from "../triage";
 import { inboxCandidate } from "../triage/inbox";
-import { type Category, header } from "../triage/rules";
+import { noticeKind } from "../triage/notices";
+import { type Category, header, PURCHASE_STATUS } from "../triage/rules";
 import {
 	activeSplits,
 	findSplitForCategory,
@@ -207,14 +208,20 @@ export function routingRules(store: Store): RoutingRule[] {
  * or login/verification subjects.
  */
 export function isProtectedFromAutoRouting(
-	parsed: Pick<ParsedEmail, "subject">,
+	parsed: Pick<ParsedEmail, "subject" | "preview" | "from">,
 	triage: Pick<TriageResult, "category" | "importance" | "facts">,
 	splits?: readonly SplitDef[],
 ): boolean {
 	if (triage.category === "code" || triage.category === "transactional") return true;
 	if (triage.importance === "high") return true;
 	if (triage.facts.some((f) => f.kind === "code" || f.kind === "loginLink")) return true;
-	if (AUTH_OR_LOGIN_SUBJECT.test(parsed.subject ?? "")) return true;
+	if (noticeKind(parsed) || AUTH_OR_LOGIN_SUBJECT.test(parsed.subject ?? "")) return true;
+	// An explicit split choice can hide the original Commerce category.
+	if (
+		PURCHASE_STATUS.test(parsed.subject ?? "") ||
+		PURCHASE_STATUS.test(parsed.preview.slice(0, 400))
+	)
+		return true;
 	if (splits?.length) {
 		const split = findSplitForCategory(splits, triage.category);
 		if (

@@ -104,7 +104,7 @@ import {
 	runEventAlert,
 	runEventSnooze,
 } from "../push/event";
-import { loginLinks } from "../push/links";
+import { type LoginAnchor, loginAnchors } from "../push/links";
 import { alertReason, override, senderOf, wantsEveryAlert } from "../push/policy";
 import { notifySharedDevices } from "../push/shared";
 import { recordOpen, trackingHost } from "../tracking";
@@ -1415,8 +1415,8 @@ export class AccountDO extends DurableObject<Env> {
 		parsed: ParsedEmail,
 		/** contentHash() of the raw message, for duplicate grouping. */
 		hash?: string,
-		/** loginLinks() of the raw message (src/push/links.ts). */
-		links: string[] = [],
+		/** Decoded HTML anchors. The account scores them alongside plain text. */
+		links: LoginAnchor[] = [],
 	): Promise<{ emailId: string | null; status: string }> {
 		this.requireLive();
 		return this.ingestParsed(receiptId, parsed, hash, links);
@@ -1426,7 +1426,7 @@ export class AccountDO extends DurableObject<Env> {
 		receiptId: string,
 		parsed: ParsedEmail,
 		hash?: string,
-		links: string[] = [],
+		links: LoginAnchor[] = [],
 	): { emailId: string | null; status: string } {
 		const store = this.store;
 		const result = store.tx(() => {
@@ -3042,7 +3042,7 @@ export class AccountDO extends DurableObject<Env> {
 							this.store,
 							parsed,
 							this.allowedSenders(),
-							loginLinks(bytes, parsed),
+							[],
 							e.rcpt_to ? [e.rcpt_to] : [],
 							this.env.PRIMARY_DOMAIN,
 							p.emailId,
@@ -3974,7 +3974,7 @@ export class AccountDO extends DurableObject<Env> {
 					try {
 						const hash = await contentHash(bytes);
 						const parsed = parseInbound(bytes);
-						this.ingestParsed(id, parsed, hash, loginLinks(bytes, parsed));
+						this.ingestParsed(id, parsed, hash, loginAnchors(bytes, parsed));
 					} catch (e) {
 						if (!(e instanceof MailcoreError)) throw e;
 						this.markFailed(id, e.message);
@@ -4627,19 +4627,19 @@ export class AccountDO extends DurableObject<Env> {
 				console.error("retriage: unparseable", row.blob_id, e);
 				continue;
 			}
-			const links = loginLinks(bytes, parsed);
 			store.tx(() => {
 				if (!inboxCandidate(store, row.id)) return;
 				const t = runTriage(
 					store,
 					parsed,
 					own,
-					links,
+					[],
 					row.rcpt_to ? [row.rcpt_to] : [],
 					this.env.PRIMARY_DOMAIN,
 					row.id,
 					undefined,
 					bytes,
+					force || contextual || payload.routeNewsletters ? "sort" : "upgrade",
 				);
 				upsertTriage(store, row.id, t);
 				if (contextual && enableImportedContext(store, row.id)) store.change("Email", row.id, "u");
