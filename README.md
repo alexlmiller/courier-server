@@ -1,17 +1,68 @@
 # Courier
 
-Run email, calendars and contacts on your own Cloudflare account. Each person gets
-a mailbox. Share an inbox with your family or give an [agent](docs/run.md#mcp)
-access to yours.
+Courier is a self-hosted email, calendar and contacts server that runs in your own
+Cloudflare account. It includes native Mac and iPhone apps and webmail.
 
-<p>
-  <a href="docs/screenshots/mac.png"><img src="docs/screenshots/mac.png" width="28%" alt="Mac inbox with custom splits"></a>
-  <a href="docs/screenshots/iphone.png"><img src="docs/screenshots/iphone.png" width="12%" alt="iPhone inbox with Important and Other"></a>
-  <a href="docs/screenshots/webmail.png"><img src="docs/screenshots/webmail.png" width="28%" alt="Reading a conversation in webmail"></a>
-  <a href="docs/screenshots/admin.png"><img src="docs/screenshots/admin.png" width="26%" alt="Managing accounts in server admin"></a>
+Currently in internal beta.
+
+<p align="center">
+  <a href="docs/screenshots/mac.png"><img src="docs/screenshots/mac.png" width="37%" alt="Mac inbox with custom splits"></a>
+  <a href="docs/screenshots/iphone.png"><img src="docs/screenshots/iphone.png" width="16%" alt="iPhone inbox with Important and Other"></a>
+</p>
+<p align="center">
+  <a href="docs/screenshots/webmail.png"><img src="docs/screenshots/webmail.png" width="37%" alt="Reading a conversation in webmail"></a>
+  <a href="docs/screenshots/admin.png"><img src="docs/screenshots/admin.png" width="34%" alt="Managing accounts in server admin"></a>
 </p>
 
+## Features
+
+- **Inbox splits.** Start with Important and Other. Enable Marketing and Commerce,
+  or [create your own splits](docs/extensions/triage.md#contextual-splits-and-methods)
+  and group related messages like shipping updates.
+- **Sorting and spam filtering.** Both work from day one and learn from your contacts,
+  correspondence and corrections. [Spam filtering](docs/extensions/spam.md#hybrid-filter)
+  runs on your server. Hosted AI is optional.
+- **Mail.** Use familiar Gmail search operators and keyboard shortcuts, work offline
+  in the native apps, snooze conversations and get reminders if nobody replies.
+  Webmail supports scheduled sending. [Open tracking](docs/extensions/tracking.md) is optional.
+- **Calendar.** Manage multiple calendars, check availability from an email,
+  add events in plain English and join meetings from the app.
+- **Shared inboxes.** Share an address like `family@example.org`, collaborate on
+  drafts, leave internal notes and @mention each other. Read status, stars and
+  dismissals stay personal. [Activity](docs/extensions/activity.md) shows who replied.
+- **Multiple addresses.** Receive mail at aliases on your domain and choose which
+  addresses each person can send from.
+- **Agent access.** Courier’s [MCP server](docs/run.md#mcp) lets agents work with
+  mail, calendars and settings. For a [shared inbox](docs/run.md#shared-inbox-agents),
+  choose whether an agent can read, draft or send.
+
+## Using Courier with Gmail
+
+You can use Courier alongside Gmail while deciding whether to switch.
+In **My account → Google connections**, choose how to bring over your mail.
+
+- **Sync Gmail** copies existing messages and follows new mail and label changes.
+- **Import once** copies your mailbox and disconnects when finished.
+- **Google Takeout** lets you import an extracted MBOX file without setting up
+  a Google Cloud project.
+
+Imports preserve messages, attachments, dates, sent mail, drafts, stars and read
+status. Custom labels become flat folders. A connected Gmail account can also
+help Courier recognize spam and people you’ve emailed before.
+
+Gmail access is read-only. Changes in Courier stay in Courier. Disconnecting keeps
+your imported mail. Your `@gmail.com` address stays with Google.
+
+For **Google Calendar**, you can import each calendar once, follow it read-only
+or allow edits for two-way sync.
+
+[Google setup, import limits and verification](docs/google.md)
+
 ## Getting started
+
+Before asking your agent to set up Courier, decide which domain to use, who needs
+a mailbox, which addresses to share and which Google accounts and calendars to
+connect. You can leave existing mail delivery unchanged while testing.
 
 [Download the beta](https://github.com/alexlmiller/courier-server/releases/tag/v1.0.0-beta.1).
 Open the extracted folder in Codex or Claude Code and paste this prompt.
@@ -38,30 +89,15 @@ Keep keys and tokens out of chat.
 - **Google** · [Set up a project](docs/google.md) once. Each person links their own
   accounts. Takeout works without a project.
 
-## Features
-
-- Start with **Important** and **Other**. Turn on Marketing or Commerce, or
-  [make your own splits and rollups](docs/extensions/triage.md#contextual-splits-and-methods).
-  Commerce groups shipping updates. Sorting and [junk filtering](docs/extensions/spam.md#ingest)
-  work locally before any training.
-- A shared inbox like `family@example.org` gets one split beside your own. Drafts,
-  notes and @mentions sync live in the Mac and iPhone apps. Read status, stars and dismissals stay personal.
-- Members with Send access can [let their own agents reply](docs/run.md#shared-inbox-agents).
-  Recipients see one address. [Activity](docs/extensions/activity.md) shows who sent each reply.
-
-<details>
-<summary>More in the Mac and iPhone apps</summary>
+## More in the Mac and iPhone apps
 
 - Copy a verification code or open a sign-in link from a notification.
 - Copy a meeting link or press ⌘J on Mac to join your next call.
-- Add a calendar event by typing `Coffee with Priya thu 3pm 45m at Sightglass`.
+- Add an event by typing `Coffee with Priya thu 3pm 45m at Sightglass`.
 - See when you’re free if someone suggests “Friday morning” in an email.
-- Bring a thread back if nobody replies.
+- Use **Remind Me If No Reply** to bring a thread back if nobody responds.
 
-</details>
-
-<details>
-<summary>How the server works</summary>
+## How the server works
 
 Each mailbox has a SQLite-backed Durable Object. R2 stores messages, attachments
 and backups. Aliases deliver to one mailbox. Grant sending from each alias separately.
@@ -71,8 +107,6 @@ records a receipt before accepting it. Processing happens through Cloudflare Que
 
 Courier records each attempt before calling Cloudflare Email Sending. If the
 result is unclear, Courier flags it for review to avoid sending a duplicate.
-
-</details>
 
 ## Security and privacy
 
