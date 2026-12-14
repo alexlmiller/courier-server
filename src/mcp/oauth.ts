@@ -59,43 +59,75 @@ export type Bindings = Env & { OAUTH_PROVIDER: OAuthHelpers };
 
 const esc = (v: string) => v.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-function page(title: string, body: string): string {
-	return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+function page(title: string, body: string, heading = title): string {
+	return `<!doctype html>
+<html lang="en" data-theme="vellum">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)}</title>
-<style>body{font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:3rem auto;padding:0 1rem}
-input{font:inherit;width:100%;padding:.4rem;box-sizing:border-box}button{font:inherit;padding:.4rem 1rem}
-.warn{background:#fff3cd;padding:.5rem}</style>${body}`;
+<link rel="icon" href="/webmail/icon.svg">
+<link rel="stylesheet" href="/webmail/app.css">
+<link rel="stylesheet" href="/webmail/theme.css">
+<link rel="stylesheet" href="/webmail/consent.css">
+<script type="module" src="/webmail/theme.js"></script>
+</head>
+<body>
+<main id="login" aria-labelledby="welcome">
+<img src="/webmail/icon.svg" width="74" height="74" alt="Courier">
+<h1 id="welcome">${esc(heading)}</h1>
+${body}
+</main>
+</body>
+</html>`;
+}
+
+function passkeyForm(
+	handle: string,
+	passkey: { challenge: string; ids: string[] },
+	origin: URL,
+	flow: "authorize" | "enroll" | "household-enroll",
+): string {
+	const resume = flow === "household-enroll";
+	const add = resume ? "/admin/#access/sign-ins/enroll" : `${origin.origin}/admin/#access/sign-ins`;
+	const help = resume
+		? "Add a passkey first. Then approve this device."
+		: "Add a passkey under Security, then connect again from the app.";
+	const approve = passkey.ids.length
+		? '<button type="button" id="approve" class="primary">Allow with passkey</button>'
+		: `<a class="primary" href="${esc(add)}">Add a passkey</a>`;
+	return `${passkey.ids.length ? "" : `<p class="warn">${help}</p>`}
+<form method="post"${flow === "authorize" ? "" : ' action="/enroll"'} id="consent" data-challenge="${esc(passkey.challenge)}" data-ids="${esc(JSON.stringify(passkey.ids))}" data-rp="${esc(origin.hostname)}">
+<input type="hidden" name="handle" value="${esc(handle)}">
+<input type="hidden" name="assertion" value="">
+<input type="hidden" name="decision" value="">
+${approve}
+<button name="deny" value="1">Deny</button>
+</form>
+<p id="status" role="status"></p>
+<noscript>Enable JavaScript to use a passkey.</noscript>
+<script src="/authorize.js"></script>`;
 }
 
 function consentPage(
 	d: ConsentDescription,
 	handle: string,
-	passkey: { challenge: string; ids: string[]; rpId: string; origin: string },
-	error?: string,
+	passkey: { challenge: string; ids: string[] },
+	origin: URL,
 ): string {
 	const device = kindOf(d.scope) === "device";
-	const name = esc(d.clientName);
-	const origin = d.clientDomain
-		? `Published by <strong>${esc(d.clientDomain)}</strong>.`
+	const publisher = d.clientDomain
+		? `Published by <strong><bdi>${esc(d.clientDomain)}</bdi></strong>.`
 		: "This app registered itself, so its name is not verified.";
-	const approve = passkey.ids.length
-		? '<button type="button" id="approve">Allow with passkey</button>'
-		: `<p class="warn"><a href="${esc(passkey.origin)}/admin/#access/sign-ins">Add a passkey</a> under Security, then connect again from the app.</p>`;
 	return page(
 		`Connect ${d.clientName}`,
-		`<h1>${device ? `Sign in to ${name} on this device?` : `Allow ${name} full access to your mail?`}</h1>
-<p>${origin} Access goes to <strong>${esc(d.redirectHost)}</strong>.</p>
+		`<p>It can read, change, delete and send mail as you. ${device ? "You can sign this device out at any time." : "Everything it does is recorded in the audit log under this app's name."}</p>
+<p class="source">${publisher} Access goes to <strong><bdi>${esc(d.redirectHost)}</bdi></strong>.</p>
 ${d.redirectIsLoopback ? '<p class="warn">This sends access to an app on this computer. Continue only if you just started connecting from it.</p>' : ""}
-<p>It can read, change, delete and send mail as you. ${device ? "You can sign this device out at any time." : "Everything it does is recorded in the audit log under this app's name."}</p>
-${error ? `<p class="warn">${esc(error)}</p>` : ""}
-<form method="post" id="consent" data-challenge="${esc(passkey.challenge)}" data-ids="${esc(JSON.stringify(passkey.ids))}" data-rp="${esc(passkey.rpId)}">
-<input type="hidden" name="handle" value="${esc(handle)}">
-<input type="hidden" name="assertion" value="">
-<input type="hidden" name="decision" value="">
-<p>${approve} <button name="deny" value="1">Deny</button></p>
-<p id="status" class="warn" role="status"></p>
-</form>
-<script src="/authorize.js"></script>`,
+${passkeyForm(handle, passkey, origin, "authorize")}`,
+		device
+			? `Sign in to ${d.clientName} on this device?`
+			: `Allow ${d.clientName} full access to your mail?`,
 	);
 }
 
@@ -105,9 +137,11 @@ function html(body: string, headers: Headers = new Headers(), status = 200): Res
 	// No form-action: the approval redirects to the app's own URI scheme.
 	headers.set("cache-control", "no-store");
 	headers.set("x-frame-options", "DENY");
+	headers.set("referrer-policy", "no-referrer");
+	headers.set("x-content-type-options", "nosniff");
 	headers.set(
 		"content-security-policy",
-		"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
+		"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'",
 	);
 	return new Response(body, { status, headers });
 }
@@ -168,11 +202,7 @@ function enrollmentOff(env: Env, headers?: Headers) {
 	const help = env.HOUSEHOLD?.operator
 		? 'Check the device policy and Access token in <a href="/admin/server/#integrations">Server → Integrations</a>.'
 		: "Ask a server admin to enable device enrollment.";
-	return html(
-		page("Device enrollment is off", `<h1>Device enrollment is off</h1><p>${help}</p>`),
-		headers,
-		503,
-	);
+	return html(page("Device enrollment is off", `<p>${help}</p>`), headers, 503);
 }
 
 function enrollConsentPage(
@@ -182,33 +212,12 @@ function enrollConsentPage(
 	passkey: { challenge: string; ids: string[] },
 ): string {
 	const mailbox = env.HOUSEHOLD?.boxes[0]?.address;
-	const origin = new URL(env.PUBLIC_ORIGIN);
-	const approve = passkey.ids.length
-		? '<button type="button" id="approve" class="primary">Allow with passkey</button>'
-		: household(env)
-			? '<a class="primary" href="/admin/#access/sign-ins/enroll">Add a passkey</a>'
-			: `<a href="${esc(origin.origin)}/admin/#access/sign-ins">Add a passkey</a> under Security, then connect again from the app.`;
 	return page(
 		`Connect ${device}`,
-		`<style>
-body{overflow-wrap:anywhere}
-form{display:flex;gap:.75rem;flex-wrap:wrap}
-button,.primary{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-height:46px;padding:.55rem 1rem;border-radius:7px;border:1px solid #bdc6d1;background:white;color:#182436;cursor:pointer;text-decoration:none}
-.primary{background:#1558bc;border-color:#1558bc;color:white;font-weight:600}
-#status:empty{display:none}
-</style>
-<h1>Sign in to Courier on ${esc(device)}?</h1>
-${mailbox ? `<p><strong>${esc(mailbox)}</strong></p>` : ""}
+		`${mailbox ? `<p><strong><bdi>${esc(mailbox)}</bdi></strong></p>` : ""}
 <p>This device gets its own Cloudflare Access token. You can sign it out under My account → Security.</p>
-${!passkey.ids.length && household(env) ? "<p>Add a passkey first. Then approve this device.</p>" : ""}
-<form method="post" action="/enroll" id="consent" data-challenge="${esc(passkey.challenge)}" data-ids="${esc(JSON.stringify(passkey.ids))}" data-rp="${esc(origin.hostname)}">
-<input type="hidden" name="handle" value="${esc(handle)}">
-<input type="hidden" name="assertion" value="">
-<input type="hidden" name="decision" value="">
-${approve} <button name="deny" value="1">Deny</button>
-</form>
-<p id="status" class="warn" role="status"></p>
-<script src="/authorize.js"></script>`,
+${passkeyForm(handle, passkey, new URL(env.PUBLIC_ORIGIN), household(env) ? "household-enroll" : "enroll")}`,
+		`Sign in to Courier on ${device}?`,
 	);
 }
 
@@ -244,7 +253,7 @@ authorizeRoutes.get("/enroll", async (c) => {
 			return html(
 				page(
 					"Sign in again",
-					"<h1>Sign in again</h1><p>Close this window and choose Sign In in Courier. You can use your saved passkey.</p>",
+					"<p>Close this window and choose Sign In in Courier. You can use your saved passkey.</p>",
 				),
 				undefined,
 				400,
@@ -488,15 +497,7 @@ authorizeRoutes.get("/authorize", async (c) => {
 			consent.handle,
 		);
 		const origin = new URL(c.env.PUBLIC_ORIGIN);
-		return html(
-			consentPage(details, consent.handle, {
-				challenge,
-				ids,
-				rpId: origin.hostname,
-				origin: origin.origin,
-			}),
-			consent.headers,
-		);
+		return html(consentPage(details, consent.handle, { challenge, ids }, origin), consent.headers);
 	} catch (e) {
 		return authError(e);
 	}

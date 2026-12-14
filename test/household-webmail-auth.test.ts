@@ -88,6 +88,24 @@ it("uses a passkey behind Access without native device enrollment and revokes th
 	expect(consent.status).toBe(200);
 	const html = await consent.text();
 	expect(html).toContain("Courier Webmail");
+	expect(html).toContain("This app registered itself, so its name is not verified.");
+	expect(html).toContain("read, change, delete and send mail as you");
+	expect(html).toContain("Allow with passkey");
+	expect(html).toContain('name="deny"');
+	expect(html).toContain('id="status" role="status"');
+	expect(html).toContain('src="/authorize.js"');
+	expect(html).not.toContain("<style");
+	for (const name of ["app.css", "theme.css", "consent.css", "theme.js", "icon.svg"]) {
+		expect(html).toContain(`"/webmail/${name}"`);
+		expect((await request(`/webmail/${name}`)).status).toBe(200);
+	}
+	expect(consent.headers.get("cache-control")).toBe("no-store");
+	const csp = consent.headers.get("content-security-policy");
+	expect(csp).toContain("style-src 'self'");
+	expect(csp).toContain("script-src 'self'");
+	expect(csp).toContain("img-src 'self'");
+	expect(csp).toContain("frame-ancestors 'none'");
+	expect(csp).not.toContain("unsafe-inline");
 	const handle = /name="handle" value="([^"]+)"/.exec(html)?.[1];
 	const passkeyChallenge = /data-challenge="([^"]+)"/.exec(html)?.[1];
 	if (!handle || !passkeyChallenge) throw new Error("Missing passkey challenge or consent handle");

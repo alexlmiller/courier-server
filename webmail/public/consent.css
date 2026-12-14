@@ -1,0 +1,79 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+body {
+	display: grid;
+	place-items: center;
+	position: relative;
+	isolation: isolate;
+	overflow: auto;
+	min-height: 100dvh;
+	padding: 24px 20px;
+	font-size: 16px;
+	line-height: 1.5;
+}
+/* Keep the landscape below the controls in a small sign-in window. */
+[data-theme="vellum"] body {
+	padding-bottom: 116px;
+}
+[data-theme="vellum"] #login::before,
+[data-theme="vellum"] #login::after {
+	position: absolute;
+}
+#login {
+	width: min(100%, 444px);
+	min-width: 0;
+	padding: 0;
+	overflow-wrap: anywhere;
+}
+#welcome {
+	line-height: 1.15;
+	text-wrap: balance;
+}
+#login p {
+	margin: 16px 0 0;
+	text-wrap: pretty;
+}
+.source,
+.warn,
+#status:not(:empty) {
+	padding: 12px 16px;
+	border-radius: 14px;
+	background: var(--soft);
+	font-size: 15px;
+}
+.source strong {
+	color: var(--emphasis, var(--ink));
+}
+.warn {
+	background: var(--note);
+}
+#status:not(:empty) {
+	color: var(--danger);
+	background: var(--card);
+	border: 1px solid currentColor;
+}
+#consent {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: center;
+	gap: 12px;
+	margin-top: 24px;
+}
+#consent :is(button, a) {
+	display: inline-flex;
+	justify-content: center;
+	align-items: center;
+	min-height: 48px;
+	padding: 12px 24px;
+	border-radius: 30px;
+	text-decoration: none;
+	font-weight: 550;
+}
+#consent .primary {
+	color: var(--on-primary);
+}
+#consent [name="deny"] {
+	background: var(--soft);
+}
+#consent [name="deny"]:hover {
+	background: var(--line);
+}

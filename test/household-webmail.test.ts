@@ -7,6 +7,7 @@ import { householdSession, multiRequest } from "../src/household/shared";
 import { session } from "../src/jmap/routes";
 import { mailboxes, message, page } from "../webmail/src/mail";
 import { saveDraft, submit } from "../webmail/src/send";
+import { inboxView, loadTabs } from "../webmail/src/tabs";
 import { connect, senders } from "../webmail/src/transport";
 
 async function setup() {
@@ -49,6 +50,26 @@ async function setup() {
 		);
 	return { apply, browser };
 }
+
+it("keeps one shared tab next to personal splits and returns home when access is removed", async () => {
+	const { apply, browser } = await setup();
+	const owner = await browser("sam");
+	const main = await loadTabs(owner);
+	expect(main.tabs.map((tab) => tab.id)).toEqual(["important", "other", "@family"]);
+	const family = owner.select("family");
+	const shared = await loadTabs(family);
+	expect(shared.tabs).toEqual(main.tabs);
+	const active = inboxView(family, shared.tabs, shared.mailboxes, "important");
+	expect(active).toEqual({ mailboxId: shared.mailboxes.find((box) => box.role === "inbox")?.id });
+	await expect(page(family, active)).resolves.toMatchObject({ total: 0 });
+	await apply({ op: "share", member: "sam", account: "family", role: "remove" });
+	const next = await owner.discover();
+	const updated = await loadTabs(next);
+	expect(updated.tabs.map((tab) => tab.id)).toEqual(["important", "other"]);
+	expect(inboxView(next, updated.tabs, updated.mailboxes, "@family")).toEqual({
+		split: "important",
+	});
+});
 
 it("pins the principal on sign-in, scopes every request and drops removed shares on rediscovery", async () => {
 	const { apply, browser } = await setup();

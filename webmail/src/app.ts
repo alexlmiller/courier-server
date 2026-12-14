@@ -5,6 +5,7 @@ import * as mail from "./mail.js";
 import { panel } from "./panel.js";
 import { avatar, conversation, delivery, hasPendingNotes, sender, statusRow } from "./reader.js";
 import type { Mode } from "./send.js";
+import { inboxView, loadTabs, type Split } from "./tabs.js";
 import { themeActions } from "./theme.js";
 import { senders as senderProfile, type WebClient } from "./transport.js";
 import type { Email, Identity, Mailbox } from "./types.js";
@@ -31,7 +32,6 @@ let boxes: Mailbox[] = [];
 let senders: Identity[] = [];
 let canSend = false;
 let switching = false;
-type Split = { id: string; name: string; hasUnread: boolean; accountId?: string };
 let splits: Split[] = [];
 let tabsVersion = 0;
 let tabsDirty = false;
@@ -82,9 +82,8 @@ const isInbox = () => !outbox && !!(view.split || currentBox()?.role === "inbox"
 const unread = (email: Email) => !email.keywords.$seen && !email.keywords.$draft;
 const starred = (email: Email) => !!email.keywords.$flagged;
 const title = (b: Mailbox) => (b.role === "archive" ? "Done" : b.role === "junk" ? "Spam" : b.name);
-const activeTab = () =>
-	client.accountId === client.primary ? (view.split ?? "") : `@${client.accountId}`;
-const splitTitle = () => splits.find((s) => s.id === activeTab())?.name;
+const activeTab = () => view.split ?? `@${client.accountId}`;
+const currentTab = () => splits.find((tab) => tab.id === activeTab());
 function heading() {
 	if (outbox) return "Send activity";
 	if (view.search) return `Search for “${view.search}”`;
@@ -92,7 +91,7 @@ function heading() {
 	if (b?.role === "inbox" && client.primary !== client.accountId) return client.name;
 	if (b) return title(b);
 	return (
-		splitTitle() ??
+		(view.split && currentTab()?.name) ??
 		(view.filter === "starred" ? "Starred" : view.filter === "unread" ? "Unread" : "All mail")
 	);
 }
@@ -108,12 +107,22 @@ function navigate(next: mail.PageOptions = {}, activity = false, offset = 0) {
 	void reload(true);
 }
 function folder(role: string) {
+	if (role === "inbox") return inbox();
 	const target = box(role);
 	if (target) navigate({ mailboxId: target.id });
 	else notify("That mailbox is unavailable.");
 }
+function showInbox(requested?: string) {
+	const next = inboxView(client, splits, boxes, requested);
+	if (next) navigate(next);
+	else notify("That mailbox is unavailable.");
+}
 function inbox() {
-	folder("inbox");
+	showInbox();
+}
+function resume(home: boolean) {
+	if (home || (isInbox() && !currentTab())) inbox();
+	else void reload();
 }
 
 async function reload(reset = false) {
@@ -185,9 +194,7 @@ function refresh() {
 			const removed = before.accountId !== next.primary && !next.shares.includes(before.accountId);
 			if (removed && isComposing()) return;
 			if (!(await configure(removed ? next : next.select(before.accountId), version))) return;
-			if (removed) return inbox();
-			if (view.split && !splits.some((s) => s.id === view.split)) inbox();
-			else void reload();
+			resume(removed);
 		})
 		.catch(report);
 }
@@ -248,7 +255,7 @@ function back() {
 	} else if (selected.size) {
 		selected.clear();
 		render();
-	} else if (!isInbox() || view.split) inbox();
+	} else if (!isInbox() || view.split !== inboxView(client, splits, boxes)?.split) inbox();
 }
 function scrollFocus() {
 	app.querySelector(".row.focus")?.scrollIntoView({ block: "nearest" });
@@ -535,7 +542,7 @@ function destinations(): Action[] {
 				const k = Object.keys(goKeys).find((k) => goKeys[k] === b.role);
 				return {
 					name: title(b),
-					run: () => navigate({ mailboxId: b.id }),
+					run: b.role === "inbox" ? inbox : () => navigate({ mailboxId: b.id }),
 					...(k ? { key: `G ${k.toUpperCase()}` } : {}),
 				};
 			}),
@@ -587,9 +594,7 @@ function commands(context = false) {
 			: [{ name: "Compose", image: "compose" as const, key: "C", run: () => write() }]),
 		{ name: "Search mail", image: "search", key: "/", run: search },
 		...destinations(),
-		...splits
-			.filter((s) => s.id || client.accountId !== client.primary)
-			.map((s) => ({ name: s.name, run: () => void selectTab(s) })),
+		...splits.map((s) => ({ name: s.name, run: () => void selectTab(s) })),
 		{ name: "Refresh", image: "refresh", run: refresh },
 		...(!outbox && (reading || client.has("tracking"))
 			? [
@@ -744,10 +749,15 @@ function refreshUnread() {
 	const version = ++tabsVersion;
 	void loadTabs(client)
 		.then((data) => {
-			if (version !== tabsVersion) return;
+			if (version !== tabsVersion || reading || !isInbox()) return;
+			const changed =
+				splits.length !== data.tabs.length ||
+				splits.some((s, i) => s.id !== data.tabs[i]?.id || s.name !== data.tabs[i]?.name);
 			splits = data.tabs;
 			tabsDirty = false;
-			tabWeights();
+			if (!changed) tabWeights();
+			else if (currentTab()) render();
+			else inbox();
 		})
 		.catch(report);
 }
@@ -921,43 +931,6 @@ document.addEventListener("keydown", (event) => {
 	}
 });
 
-// The personal tabs stay put. Each shared inbox is one tab whose views and actions
-// use its own account, identities, mailbox IDs and member-specific unread counts.
-async function loadTabs(next: WebClient) {
-	const personal = next.select(next.primary);
-	const active = mail.mailboxes(next);
-	const folders = (id: string) =>
-		id === next.accountId ? active : mail.mailboxes(next.select(id));
-	const unreadInbox = (boxes: Mailbox[]) => !!boxes.find((b) => b.role === "inbox")?.unreadThreads;
-	const [mailboxes, mine, personalTabs, shared] = await Promise.all([
-		active,
-		folders(next.primary),
-		personal.inboxSplits
-			? personal.call<{ list: Split[] }>("InboxSplit/get", { ids: null })
-			: { list: [] },
-		Promise.all(
-			next.shares.map(async (accountId) => {
-				const address = next.select(accountId).name;
-				const local = address.split("@")[0] || address;
-				const name = local.charAt(0).toUpperCase() + local.slice(1);
-				// A transient error in one shared inbox must not block personal mail.
-				const hasUnread = await folders(accountId).then(unreadInbox, () => false);
-				return { id: `@${accountId}`, accountId, name, hasUnread };
-			}),
-		),
-	]);
-	const tabs: Split[] = [
-		{ id: "", name: "Inbox", hasUnread: unreadInbox(mine) },
-		...personalTabs.list,
-		...shared,
-	];
-	for (const tab of shared) {
-		if (tabs.some((t) => t.id !== tab.id && t.name.toLowerCase() === tab.name.toLowerCase()))
-			tab.name = next.select(tab.accountId).name;
-	}
-	return { mailboxes, tabs };
-}
-
 async function configure(next: WebClient, version = ++tabsVersion) {
 	const [profile, data] = await Promise.all([senderProfile(next), loadTabs(next)]);
 	if (version !== tabsVersion) return false;
@@ -985,8 +958,7 @@ async function selectTab(tab: Split) {
 			app.inert = false;
 		}
 	}
-	if (tab.id && !tab.accountId) navigate({ split: tab.id });
-	else inbox();
+	showInbox(tab.id);
 }
 start(async (next) => {
 	const first = !client;
@@ -996,8 +968,7 @@ start(async (next) => {
 		throw new Error("You no longer have access to this draft. Reload to open your own inbox.");
 	if (!(await configure(current && !removed ? next.select(current) : next)))
 		throw new Error("Sign in again to continue.");
-	if (first || removed) inbox();
-	else void reload();
+	resume(first || !!removed);
 });
 function reconcile() {
 	if (

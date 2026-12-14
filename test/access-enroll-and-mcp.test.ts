@@ -206,6 +206,10 @@ describe("Human Access JWT enforcement for /enroll and Managed OAuth for /mcp", 
 	it("renders GET /enroll consent page with valid P-256 key and rejects malformed params", async () => {
 		const bad = await SELF.fetch("https://mail.test/enroll?state=short");
 		expect(bad.status).toBe(400);
+		const error = await bad.text();
+		expect(error).toContain('href="/webmail/consent.css"');
+		expect(error).toContain("Invalid enrollment request");
+		expect(error).not.toContain('id="consent"');
 
 		const pair = (await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, [
 			"deriveBits",
@@ -214,13 +218,18 @@ describe("Human Access JWT enforcement for /enroll and Managed OAuth for /mcp", 
 			new Uint8Array((await crypto.subtle.exportKey("raw", pair.publicKey)) as ArrayBuffer),
 		);
 		const ok = await SELF.fetch(
-			`https://mail.test/enroll?device=MacBook&state=state-1234567890abcdef&code_challenge=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&pub=${pubB64}`,
+			`https://mail.test/enroll?device=MacBook%3Ctest%3E&state=state-1234567890abcdef&code_challenge=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&pub=${pubB64}`,
 		);
 		expect(ok.status).toBe(200);
 		expect(ok.headers.get("set-cookie")).toContain("courier_enroll=");
 		const html = await ok.text();
 		expect(html).toContain('action="/enroll"');
-		expect(html).toContain("MacBook");
+		expect(html).toContain("MacBook&#60;test&#62;");
+		expect(html).not.toContain("<test>");
+		expect(html).toContain('href="/webmail/consent.css"');
+		expect(html).toContain('src="/webmail/theme.js"');
+		expect(html).toContain("Cloudflare Access token");
+		expect(html).toContain('name="deny"');
 	});
 
 	it("keeps the approved enrollment callback through consent", async () => {

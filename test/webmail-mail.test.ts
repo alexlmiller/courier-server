@@ -16,6 +16,7 @@ import {
 	thread,
 	undoArchive,
 } from "../webmail/src/mail.js";
+import { inboxView, loadTabs } from "../webmail/src/tabs.js";
 import { testClient } from "./webmail-client";
 
 async function fixture(name: string) {
@@ -76,6 +77,41 @@ async function fixture(name: string) {
 }
 
 describe("webmail via JMAP", () => {
+	it("opens Important without an aggregate Inbox tab and keeps all mail searchable", async () => {
+		const { client, first, other } = await fixture("splits");
+		const { tabs, mailboxes } = await loadTabs(client);
+		expect(tabs.map((tab) => tab.name)).toEqual(["Important", "Other"]);
+		const initial = inboxView(client, tabs, mailboxes);
+		expect(initial).toEqual({ split: "important" });
+		expect((await page(client, initial)).emails.map((e) => e.threadId)).toEqual([first.threadId]);
+		const restored = inboxView(client, tabs, mailboxes, "other");
+		expect(restored).toEqual({ split: "other" });
+		expect((await page(client, restored)).emails.map((e) => e.id)).toEqual([other.id]);
+		expect((await page(client, { search: "from:splits@example.org" })).total).toBe(2);
+	});
+
+	it("restores an available tab or falls back to Important, then the first configured split", async () => {
+		const client = await testClient();
+		const { tabs, mailboxes } = await loadTabs(client);
+		const custom = { id: "trips", name: "Trips", hasUnread: false };
+		const ordered = [custom, ...tabs];
+		expect(inboxView(client, ordered, mailboxes, "gone")).toEqual({ split: "important" });
+		expect(inboxView(client, ordered, mailboxes, "trips")).toEqual({ split: "trips" });
+		const remaining = ordered.filter((tab) => tab.id !== "important");
+		expect(inboxView(client, remaining, mailboxes, "important")).toEqual({ split: "trips" });
+		expect(inboxView(client, remaining.slice(1), mailboxes)).toEqual({ split: "other" });
+	});
+
+	it("keeps a route to personal mail on servers without split support", async () => {
+		const client = await testClient();
+		const legacy: typeof client = { ...client, inboxSplits: false, select: () => legacy };
+		const { tabs, mailboxes } = await loadTabs(legacy);
+		expect(tabs).toMatchObject([{ accountId: client.primary, name: client.name }]);
+		expect(inboxView(legacy, tabs, mailboxes)).toEqual({
+			mailboxId: mailboxes.find((box) => box.role === "inbox")?.id,
+		});
+	});
+
 	it("pages matching threads, searches the server and fetches MIME only when opened", async () => {
 		const { client, inbox, first, reply, other } = await fixture("reader");
 		const search = "from:reader@example.org";
