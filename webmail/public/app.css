@@ -627,32 +627,32 @@ summary {
 	border: none;
 	border-top: 1px solid var(--line);
 }
-.message-folds {
-	display: flex;
-	flex-wrap: wrap;
-	column-gap: 16px;
+.message-fold {
 	margin-top: 8px;
 }
-.message-folds details {
-	min-width: 0;
-}
-.message-folds details[open] {
-	width: 100%;
-}
-.message-body .message-folds summary {
+.message-body .message-fold > summary {
+	display: flex;
+	align-items: center;
 	width: fit-content;
-	padding-block: 6px;
-	font-size: 13px;
-	font-weight: 500;
+	min-height: 24px;
+	list-style: none;
 	color: var(--muted);
-	white-space: normal;
 }
-.message-folds summary:focus-visible {
+.message-fold > summary::-webkit-details-marker {
+	display: none;
+}
+.message-fold > summary::before {
+	content: "•••";
+	width: 34px;
+	border-radius: 999px;
+	background: var(--line);
+	font-size: 13px;
+	line-height: 16px;
+	text-align: center;
+}
+.message-fold > summary:is(:hover, :focus-visible) {
+	color: var(--ink);
 	outline-offset: -1px;
-}
-.message-folds summary:hover,
-.message-folds summary:focus-visible {
-	color: var(--accent);
 }
 .message-link {
 	display: inline;
@@ -989,6 +989,10 @@ summary {
 	}
 }
 @media (pointer: coarse) {
+	.message-body .message-fold > summary {
+		min-width: 44px;
+		min-height: 44px;
+	}
 	.row .select::before {
 		inset: -15px;
 	}

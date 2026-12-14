@@ -161,28 +161,18 @@ function linkify(el: HTMLElement, text: string) {
 	el.append(text.slice(pos));
 }
 
-function folds(
-	el: HTMLElement,
-	signature?: DocumentFragment | string,
-	history?: DocumentFragment | string,
-) {
-	if (!signature && !history) return;
-	const group = document.createElement("div");
-	group.className = "message-folds";
-	for (const [label, content] of [
-		["Signature", signature],
-		["Quoted history", history],
-	] as const) {
-		if (!content) continue;
-		const details = document.createElement("details");
-		const summary = document.createElement("summary");
-		summary.textContent = label;
-		details.append(summary);
-		if (typeof content === "string") linkify(details, content);
-		else details.append(content);
-		group.append(details);
-	}
-	el.append(group);
+function fold(el: HTMLElement, content: DocumentFragment | string) {
+	const details = document.createElement("details");
+	details.className = "message-fold";
+	const summary = document.createElement("summary");
+	summary.setAttribute("aria-label", "Show full message");
+	details.ontoggle = () => {
+		summary.setAttribute("aria-label", details.open ? "Collapse message" : "Show full message");
+	};
+	details.append(summary);
+	if (typeof content === "string") linkify(details, content);
+	else details.append(content);
+	el.append(details);
 }
 
 function plainBody(el: HTMLElement, text: string, email: Email) {
@@ -191,19 +181,10 @@ function plainBody(el: HTMLElement, text: string, email: Email) {
 		lines.map((text) => ({ text })),
 		email,
 	);
-	if (signature === undefined && history === undefined) return linkify(el, text);
-	linkify(
-		el,
-		lines
-			.slice(0, signature ?? history)
-			.join("\n")
-			.trimEnd(),
-	);
-	folds(
-		el,
-		signature === undefined ? undefined : lines.slice(signature, history).join("\n").trimEnd(),
-		history === undefined ? undefined : lines.slice(history).join("\n"),
-	);
+	const start = signature ?? history;
+	if (start === undefined) return linkify(el, text);
+	linkify(el, lines.slice(0, start).join("\n").trimEnd());
+	fold(el, lines.slice(start).join("\n"));
 }
 
 function foldMarkup(el: HTMLElement, markers: WeakMap<Node, Marker>, email: Email) {
@@ -249,26 +230,19 @@ function foldMarkup(el: HTMLElement, markers: WeakMap<Node, Marker>, email: Emai
 	read(el);
 	if (layout) return;
 	const { signature, history } = sections(lines, email);
-	function takeTail(index?: number) {
-		if (index === undefined) return;
-		let node = lines[index]?.node;
-		if (!node) return;
-		while (node.parentNode && node.parentNode !== el && !node.previousSibling)
-			node = node.parentNode;
-		const range = document.createRange();
-		range.selectNodeContents(el);
-		range.setStartBefore(node);
-		return range.extractContents();
-	}
-	// Move only already-sanitized nodes, last section first. Keep link handlers intact.
-	const quote = takeTail(history);
-	const sign = takeTail(signature);
-	if (quote || sign) {
-		// Mail clients often leave several empty lines above a signature.
-		while (el.lastChild && !el.lastChild.textContent?.trim() && el.lastChild.nodeName !== "HR")
-			el.lastChild.remove();
-	}
-	folds(el, sign, quote);
+	const start = signature ?? history;
+	if (start === undefined) return;
+	let node = lines[start]?.node;
+	if (!node) return;
+	// Move a single sanitized tail, preserving the original order and link handlers.
+	while (node.parentNode && node.parentNode !== el && !node.previousSibling) node = node.parentNode;
+	const range = document.createRange();
+	range.selectNodeContents(el);
+	range.setStartBefore(node);
+	const tail = range.extractContents();
+	while (el.lastChild && !el.lastChild.textContent?.trim() && el.lastChild.nodeName !== "HR")
+		el.lastChild.remove();
+	fold(el, tail);
 }
 
 export function body(email: Email) {
