@@ -120,6 +120,13 @@ export class DirectoryDO extends DurableObject<Env> {
 		s.services[who] = agent ? { id: account, agent } : { id: account };
 		this.put("directory", s);
 	}
+	async forgetDevice(who: string, account: string) {
+		const s = this.state();
+		const entry = Object.hasOwn(s.services, who) ? s.services[who] : undefined;
+		if (!entry || entry.id !== account || entry.agent) return;
+		delete s.services[who];
+		this.put("directory", s);
+	}
 	async forgetAgent(account: string, agent: string) {
 		const s = this.state();
 		for (const [key, entry] of Object.entries(s.services))
@@ -198,6 +205,7 @@ export class DirectoryDO extends DurableObject<Env> {
 			object: b.object,
 			version: s.version,
 			active: !b.suspended,
+			...(b.revokedBefore !== undefined ? { revokedBefore: b.revokedBefore } : {}),
 			shared: !b.login,
 			senders: Object.entries(s.aliases)
 				.filter(([, a]) => a.id === name && a.sendAs)
@@ -396,6 +404,7 @@ export class DirectoryDO extends DurableObject<Env> {
 				const target = box(s, op.account);
 				target.suspended = op.suspended;
 				if (op.suspended) {
+					target.revokedBefore = Date.now();
 					s.pushEpochs ??= {};
 					for (const b of Object.values(s.accounts)) {
 						for (const member of Object.keys(b.members)) {

@@ -177,6 +177,7 @@ export type Protocol = z.infer<typeof service>;
 export type MemberRole = (typeof memberRoles)[number];
 export type Role = "owner" | MemberRole;
 export type Mailbox = {
+	revokedBefore?: number;
 	id: string;
 	address: string;
 	login?: string | undefined;
@@ -195,6 +196,7 @@ export type AgentShare = {
 	notes: boolean;
 };
 export type Session = {
+	revokedBefore?: number;
 	agentShares?: AgentShare[];
 	appLinks?: AppLinks;
 	principal: string;
@@ -207,6 +209,7 @@ export type Session = {
 	management?: "operator" | "member" | undefined;
 };
 export type Runtime = {
+	revokedBefore?: number;
 	id: string;
 	object: string;
 	version: number;
@@ -301,6 +304,7 @@ export function sessionFor(s: State, id: string): Session {
 	const role = accountRole(s, personal);
 	return {
 		principal: id,
+		...(personal.revokedBefore !== undefined ? { revokedBefore: personal.revokedBefore } : {}),
 		operator: role === "owner" || role === "admin",
 		boxes,
 		version: s.version,

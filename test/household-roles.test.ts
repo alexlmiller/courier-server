@@ -171,3 +171,22 @@ it("holds Access membership changes to the current set of active personal logins
 	await expect(plan(delta)).rejects.toThrow();
 	await apply({ ...delta, add: ["sam@example.org"], remove: ["lee@example.org"] });
 });
+
+it("revokes only the requested device and keeps the suspension cutoff on reactivation", async () => {
+	const d = directory(env);
+	await d.associate("phone", "lee");
+	await d.associate("agent", "lee", "key:agent");
+	await d.forgetDevice("phone", "sam");
+	await d.forgetDevice("agent", "lee");
+	expect(await d.service("phone", false)).toMatchObject({ principal: "lee" });
+	expect(await d.service("agent", true)).toMatchObject({ agent: "key:agent" });
+	await d.forgetDevice("phone", "lee");
+	expect(await d.service("phone", false)).toBeNull();
+	expect((await d.runtime("lee")).revokedBefore).toBeUndefined();
+	await apply(suspend);
+	const cutoff = (await d.runtime("lee")).revokedBefore;
+	expect(cutoff).toBeGreaterThan(0);
+	await apply({ ...suspend, suspended: false });
+	expect((await signIn("lee")).revokedBefore).toBe(cutoff);
+	expect((await d.runtime("lee")).revokedBefore).toBe(cutoff);
+});
