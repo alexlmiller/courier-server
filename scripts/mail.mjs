@@ -21,6 +21,8 @@ import { login } from "./installer/login.mjs";
 import { check, digest, InstallError, planFor, target } from "./installer/plan.mjs";
 import { apply, describe, verify } from "./installer/run.mjs";
 
+import { schemaVersion } from "./installer/schema.mjs";
+
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const home = join(root, ".courier");
 const read = (file) => JSON.parse(readFileSync(file, "utf8"));
@@ -66,6 +68,7 @@ function release() {
 		}
 	return {
 		version: read(join(root, "package.json")).version,
+		schemaVersion: schemaVersion(),
 		source: digest(
 			files.sort().map((f) => [f, digest(readFileSync(join(root, f)).toString("base64"))]),
 		),

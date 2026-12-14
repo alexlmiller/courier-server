@@ -46,3 +46,8 @@ to the immediately preceding recorded version, append `--rollback` to both `plan
 Use the new change ID, a fresh checkpoint and separate approval. Verify again. Worker rollback
 leaves stored data unchanged. If the old code cannot read current data, preserve all receipts,
 pause optional processing and deploy a compatible forward fix. Rehearse any restore separately.
+
+The installer records the mailbox schema version. Upgrades refuse a known downgrade.
+Rollbacks require both versions and reject an older target. For an installation
+without recorded versions, compare its source and migrations before a forward upgrade.
+The Worker refuses to open a mailbox with a newer schema.

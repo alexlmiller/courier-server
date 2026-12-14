@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { configuration, digest, operations, planFor, target } from "../scripts/installer/plan.mjs";
+import { schemaVersion } from "../scripts/installer/schema.mjs";
 import { run } from "./upgrade.mjs";
 
 const first = "00000000-0000-4000-a000-000000000001";
@@ -17,7 +18,7 @@ function fixture() {
 	const plan = planFor(
 		t,
 		{ zone: "b".repeat(32), team: "team.cloudflareaccess.com", mail: {} },
-		{ version: "v1" },
+		{ version: "v1", schemaVersion: schemaVersion() },
 	);
 	const ids = Object.fromEntries(operations(plan).map((op) => [op.key, { id: op.name }]));
 	ids.worker.version = first;
@@ -37,7 +38,7 @@ function fixture() {
 		template,
 		tool: "tool",
 		options: { account: t.account, host: t.host },
-		release: { version: "v2", sqlite: "hash" },
+		release: { version: "v2", sqlite: "hash", schemaVersion: schemaVersion() },
 		live: first,
 		saved: [],
 		uploads: [],
@@ -180,4 +181,22 @@ test("failed installer verification or remote variable drift blocks planning", a
 	f.bindings[first].find((b) => b.name === "PUBLIC_ORIGIN").text = "https://other.example.org";
 	await assert.rejects(f.command("plan"), /drifted/);
 	assert.equal(f.changes.length + f.uploads.length, 0);
+});
+
+test("refuses a downgrade even with identical bindings and explicit compatibility confirmation", async () => {
+	const f = fixture();
+	f.release.schemaVersion++;
+	await f.command("apply", await f.approval());
+	assert.equal(f.state.ids.worker.release.schemaVersion, schemaVersion() + 1);
+	await assert.rejects(f.command("plan", { rollback: true }), /older mailbox schema/);
+	await assert.rejects(
+		f.command("apply", { rollback: true, compatible: true }),
+		/older mailbox schema/,
+	);
+	f.release.schemaVersion--;
+	await assert.rejects(f.command("plan"), /older mailbox schema/);
+	f.state.ids.previousWorker.release = { version: "old" };
+	await assert.rejects(f.command("plan", { rollback: true }), /Unknown or older mailbox schema/);
+	assert.equal(f.changes.length, 1);
+	assert.equal(f.uploads.length, 1);
 });

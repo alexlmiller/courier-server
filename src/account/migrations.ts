@@ -964,6 +964,8 @@ export function migrate(storage: DurableObjectStorage): number {
 	sql.exec("CREATE TABLE IF NOT EXISTS _schema (version INTEGER NOT NULL) STRICT;");
 	const row = sql.exec<{ version: number }>("SELECT version FROM _schema").toArray()[0];
 	let version = row?.version ?? 0;
+	if (!Number.isSafeInteger(version) || version < 0 || version > MIGRATIONS.length)
+		throw new Error("Unsupported mailbox schema. Deploy a compatible Worker before resuming.");
 	if (!row) sql.exec("INSERT INTO _schema (version) VALUES (0)");
 
 	storage.transactionSync(() => {

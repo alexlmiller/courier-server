@@ -28,6 +28,8 @@ import {
 } from "../scripts/installer/plan.mjs";
 import { verify as verifyInstall } from "../scripts/installer/run.mjs";
 
+import { schemaVersion } from "../scripts/installer/schema.mjs";
+
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const local = join(root, ".courier");
 const read = (path) => JSON.parse(readFileSync(path, "utf8"));
@@ -215,7 +217,7 @@ async function finish(s) {
 	const desired = pending?.next || ids.worker;
 	const manual = await confirmLive(s, desired);
 	if (pending) {
-		ids.previousWorker = ids.worker;
+		ids.previousWorker = { ...ids.worker, release: ids.worker.release || s.state.plan.release };
 		ids.worker = pending.next;
 		delete ids.pendingUpgrade;
 		await s.save();
@@ -266,6 +268,17 @@ export async function run(s) {
 	const target = rollback
 		? ids.previousWorker
 		: { id: config.name, release: { ...s.release, bundle: s.build().hash } };
+	const currentSchema = (ids.worker.release || plan.release).schemaVersion;
+	const nextSchema = target.release?.schemaVersion;
+	const known = (v) => Number.isSafeInteger(v) && v > 0;
+	// Older receipts predate schema metadata. Allow a reviewed forward upgrade
+	// from those releases, but never use an unknown version for rollback.
+	check(
+		known(nextSchema) &&
+			((!rollback && currentSchema === undefined) ||
+				(known(currentSchema) && nextSchema >= currentSchema)),
+		"Unknown or older mailbox schema. Plan a compatible forward release.",
+	);
 	if (rollback)
 		check(
 			(await fingerprint(target.version)) === previous,
@@ -381,6 +394,7 @@ async function main() {
 	const source = (path) => digest(readFileSync(join(root, path), "utf8"));
 	const release = {
 		version: pkg.version,
+		schemaVersion: schemaVersion(),
 		wrangler,
 		sqlite: digest(
 			["src/account/migrations.ts", "src/google/schema.ts", "src/household/directory.ts"].map(
