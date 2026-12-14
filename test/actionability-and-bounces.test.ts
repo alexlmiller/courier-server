@@ -274,12 +274,18 @@ describe("bounce detection and delivery lifecycle events", () => {
 			});
 		});
 
-		const res = await stub.recordDeliveryEvent({
-			submissionId: "sub-b2",
-			recipient: "bad@domain.example",
-			event: "bounced",
-			detail: "550 mailbox unavailable",
-		});
+		const callback = () =>
+			stub.recordDeliveryEvent({
+				submissionId: "sub-b2",
+				recipient: "bad@domain.example",
+				event: "bounced",
+				detail: "550 mailbox unavailable",
+			});
+		const results = await Promise.all([callback(), callback()]);
+		const notices = results.filter((r) => r.noticeEmailId);
+		expect(notices).toHaveLength(1);
+		const res = notices[0];
+		if (!res) throw Error("No delivery notice");
 		expect(res.updated).toBe(true);
 		expect(res.noticeEmailId).toBeTruthy();
 

@@ -2679,14 +2679,12 @@ export class AccountDO extends DurableObject<Env> {
 		// A quarantined restore only rebuilds its search index.
 		const kinds = this.jobFilter(mode);
 		const generation = getState(this.ctx.storage.sql, "handoff_gen") ?? "0";
+		const current = () =>
+			this.mode() === mode && (getState(this.ctx.storage.sql, "handoff_gen") ?? "0") === generation;
 		while (Date.now() - started < JOB_BUDGET_MS) {
 			// fence() or a fence and rollback may have run while a job awaited: nothing more runs
 			// in this pass (unfence() rearms the alarm).
-			if (
-				this.mode() !== mode ||
-				(getState(this.ctx.storage.sql, "handoff_gen") ?? "0") !== generation
-			)
-				break;
+			if (!current()) break;
 			const job = store.tx(() => {
 				const j = store.one<{ id: number; kind: string; payload: string; attempts: number }>(
 					`SELECT id, kind, payload, attempts FROM job WHERE state = 'pending' AND due_at <= ? ${kinds} ORDER BY due_at LIMIT 1`,
@@ -2703,6 +2701,7 @@ export class AccountDO extends DurableObject<Env> {
 			if (!job) break;
 			try {
 				const done = await this.runJob(job.kind, JSON.parse(job.payload) as Args);
+				if (!current()) break;
 				if (typeof done === "number")
 					// A chosen retry time (a send's daily-limit deferral) isn't a failure.
 					store.run(
@@ -2723,6 +2722,7 @@ export class AccountDO extends DurableObject<Env> {
 						job.id,
 					);
 			} catch (e) {
+				if (!current()) break;
 				const dead = job.attempts + 1 >= 8;
 				store.run(
 					"UPDATE job SET state = ?, due_at = ?, last_error = ? WHERE id = ?",
@@ -2738,7 +2738,7 @@ export class AccountDO extends DurableObject<Env> {
 			this.broadcast();
 		}
 		// Not after a fence (or unfence) during the loop: this object no longer writes as before.
-		if (this.mode() === mode)
+		if (current())
 			store.run("DELETE FROM job WHERE state = 'done' AND due_at < ?", Date.now() - 7 * 86_400_000);
 		this.armAlarm();
 	}
@@ -3935,12 +3935,19 @@ export class AccountDO extends DurableObject<Env> {
 	async recordDeliveryEvent(
 		event: DeliveryEventInput,
 	): Promise<{ updated: boolean; submissionId: string | null; noticeEmailId: string | null }> {
+		this.requireLive();
+		const generation = getState(this.ctx.storage.sql, "handoff_gen");
 		const res = await applyDeliveryEvent(
 			this.store,
 			this.env.BLOBS,
 			this.env.PRIMARY_DOMAIN,
 			this.allowedSenders(),
 			event,
+			() => {
+				this.requireLive();
+				if (getState(this.ctx.storage.sql, "handoff_gen") !== generation)
+					throw new Error("Account moved");
+			},
 		);
 		if (res.updated) this.broadcast();
 		return res;

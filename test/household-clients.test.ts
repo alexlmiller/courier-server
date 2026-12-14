@@ -216,6 +216,13 @@ for (const managed of [false, true])
 					expect(redirect.status).toBe(308);
 					const root = redirect.headers.get("location");
 					if (!root) throw Error("Missing DAV root");
+					for (const initial of ["/", "/dav"]) {
+						const response = await request("PROPFIND", initial, identify, xmlHeaders);
+						expect(response.status).toBe(308);
+						expect(new URL(response.headers.get("location") ?? "").pathname).toBe("/dav/");
+						expect((await request("PROPFIND", initial, identify, xmlHeaders, "")).status).toBe(401);
+						expect((await request("GET", initial)).status).toBe(404);
+					}
 					const options = await request("OPTIONS", root);
 					expect(options.headers.get("dav")).toContain(
 						calendar ? "calendar-access" : "addressbook",

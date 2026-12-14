@@ -38,7 +38,9 @@ function credential(req: Request) {
 	if (/^Bearer courier-/i.test(h) && !h.includes(":")) return { password: h.slice(7), user: "" };
 	if (/^Basic /i.test(h)) {
 		try {
-			const v = atob(h.slice(6));
+			const v = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+				Uint8Array.from(atob(h.slice(6)), (c) => c.charCodeAt(0)),
+			);
 			const i = v.indexOf(":");
 			if (i > 0) return { user: v.slice(0, i).toLowerCase(), password: v.slice(i + 1) };
 		} catch {
@@ -63,7 +65,9 @@ export async function selectAccount(req: Request, base: Env): Promise<Env | Resp
 	const admin = path === "/admin" || path.startsWith("/admin/");
 	const webmail = path === "/webmail" || path.startsWith("/webmail/");
 	const mcp = path === "/mcp" || path === "/.well-known/oauth-protected-resource/mcp";
-	const services = protocols(path, req.method);
+	const davRoot =
+		client && (path === "/dav" || path === "/") && ["OPTIONS", "PROPFIND"].includes(req.method);
+	const services = protocols(davRoot ? "/dav/" : path, req.method);
 	if (client && !services.length) return new Response("Not found", { status: 404 });
 	const aud = client
 		? base.CLIENT_ACCESS_AUD
@@ -103,6 +107,7 @@ export async function selectAccount(req: Request, base: Env): Promise<Env | Resp
 		session = authenticated;
 	}
 	if (!session) return denied();
+	if (davRoot) return Response.redirect(new URL("/dav/", url).href, 308);
 	if (
 		admin &&
 		!session.operator &&

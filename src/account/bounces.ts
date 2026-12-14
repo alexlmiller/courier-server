@@ -148,6 +148,7 @@ export async function applyDeliveryEvent(
 	domain: string,
 	own: string[],
 	input: DeliveryEventInput,
+	checkWriter: () => void,
 ): Promise<{ updated: boolean; submissionId: string | null; noticeEmailId: string | null }> {
 	const now = input.at ?? Date.now();
 	const rcpt = input.recipient.trim().toLowerCase();
@@ -202,6 +203,17 @@ export async function applyDeliveryEvent(
 		noticeBlob = { blobId, parsed: parseEmail(raw) };
 	}
 
+	checkWriter();
+	// The blob upload yields. A concurrent callback may already have filed the notice.
+	if (noticeBlob) {
+		const current = store.one<{ state: string }>(
+			"SELECT state FROM recipient_status WHERE submission_id = ? AND rcpt = ?",
+			row.submission_id,
+			row.rcpt,
+		);
+		if (!current || current.state === "bounced" || current.state === "failed")
+			return { updated: false, submissionId: row.submission_id, noticeEmailId: null };
+	}
 	let noticeEmailId: string | null = null;
 	store.tx(() => {
 		store.run(
