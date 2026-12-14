@@ -220,7 +220,7 @@ describe("Google Calendar paginated import and two-way sync", () => {
 					store.tx(() => dav.upsertGoogleObject(id, "unique", row.data.replace("Remote", "Local")));
 				} else {
 					expect(update.action).not.toBe("ignore");
-					const job = store.one<{ id: string }>("SELECT id FROM job WHERE kind='google-cal-push'");
+					const job = store.one<{ id: number }>("SELECT id FROM job WHERE kind='google-cal-push'");
 					if (!job) throw new Error("Missing invitation push");
 					event.etag = "e2";
 					await pull();

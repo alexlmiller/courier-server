@@ -844,7 +844,7 @@ export function enqueueGooglePush(
 
 // A pull may have already consumed the remote edit while the push was pending.
 // Reconcile from a full listing, but never reset a new link or superseding revision.
-export function recoverGooglePush(store: Store, jobId: string, now: number): void {
+export function recoverGooglePush(store: Store, jobId: number, now: number): void {
 	const job = store.one<{ payload: string }>(
 		"SELECT payload FROM job WHERE id=? AND kind='google-cal-push' AND state='dead' AND json_valid(payload)",
 		jobId,
