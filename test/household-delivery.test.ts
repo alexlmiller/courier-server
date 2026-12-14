@@ -230,7 +230,7 @@ describe("Household mail delivery", () => {
 		expect((await lee.flag("family", shared.id, "$seen"))[1].updated).toHaveProperty(shared.id);
 		expect((await lee.onlyMessage("family")).keywords.$seen).toBe(true);
 		await runInDurableObject(
-			accountStub(await mailbox(env, "family")),
+			env.ACCOUNT.get(accountStub(await mailbox(env, "family")).id),
 			async (_instance, state) => {
 				const store = new Store(state.storage, "family");
 				expect(store.meta("spam_bayes_ham")).toBe("1");
