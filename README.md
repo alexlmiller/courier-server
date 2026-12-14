@@ -64,7 +64,7 @@ Before asking your agent to set up Courier, decide which domain to use, who need
 a mailbox, which addresses to share and which Google accounts and calendars to
 connect. You can leave existing mail delivery unchanged while testing.
 
-[Download the alpha](https://github.com/alexlmiller/courier-server/releases/tag/v1.0.0-beta.2).
+[Download the alpha](https://github.com/alexlmiller/courier-server/archive/573797c5e13d36501a8b7170e38d0f267aaa67ea.zip).
 Open the extracted folder in Codex or Claude Code and paste this prompt.
 
 ```text
