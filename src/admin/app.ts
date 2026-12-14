@@ -507,6 +507,7 @@ function ruleEditor(d, onChange = () => {}) {
 		onChange();
 	}
 	return [
+		!M.aiEnabled && h("small", {}, "Contextual AI is off. Use Match to add a rule. Descriptions alone won’t sort mail."),
 		h("div", { class: "fl" }, h("span", { class: "lb" }, "Match"), field, value,
 			h("div", { class: "split-actions" }, btn("Use", () => append(""), "sm"), btn("And", () => append("and"), "sm"), btn("Or", () => append("or"), "sm"))),
 		h("div", { class: "fl" }, h("span", { class: "lb" }, "Rule"), expression),
@@ -553,7 +554,7 @@ function splitView(s) {
 			isCat && fl("Protect routing", tg(d.protectFromRouting !== false, "Protect from auto-routing", () => { d.protectFromRouting = !(d.protectFromRouting !== false); render(); }), h("small", {}, "Never auto-forward or auto-dispose")),
 			fl("Mac", seg(pres, d.mac, (v) => { d.mac = v; render(); }, "Mac presentation")),
 			fl("iPhone", seg(pres, d.iPhone, (v) => { d.iPhone = v; render(); }, "iPhone presentation")),
-			isCat && h("details", { class: "ov" },
+			isCat && h("details", { class: "ov", open: !M.aiEnabled },
 				h("summary", {}, "Rule overrides (exclusions take priority)"),
 				isCat && fl("Always include", h("input", { class: "c1 mono", value: (d.overrides && d.overrides.always) || "", placeholder: "e.g. list:announcements.example.org", oninput: (e) => { d.overrides = Object.assign({}, d.overrides, { always: e.target.value || undefined }); } })),
 				isCat && fl("Never include", h("input", { class: "c1 mono", value: (d.overrides && d.overrides.never) || "", placeholder: "e.g. from:@promo.example", oninput: (e) => { d.overrides = Object.assign({}, d.overrides, { never: e.target.value || undefined }); } })),
@@ -1280,8 +1281,9 @@ const SHEETS = {
 			sheet = null;
 			render();
 		};
-		const ok = btn(s.index >= 0 ? "Update rollup" : "Add rollup", saveRollup, "pri", !s.name.trim() || (!s.description.trim() && !s.rule.trim()));
-		const refreshBtn = () => { ok.disabled = !s.name.trim() || (!s.description.trim() && !s.rule.trim()); };
+		const incomplete = () => !s.name.trim() || (!s.rule.trim() && !(M.aiEnabled && s.description.trim()));
+		const ok = btn(s.index >= 0 ? "Update rollup" : "Add rollup", saveRollup, "pri", incomplete());
+		const refreshBtn = () => { ok.disabled = incomplete(); };
 		return sheetBox(s.index >= 0 ? "Edit rollup" : "New rollup", [
 			h("div", { class: "fl" }, h("span", { class: "lb" }, "Name"), h("input", { class: "c1", value: s.name, maxlength: "80", placeholder: "e.g. Shipping updates", oninput: (e) => { s.name = e.target.value; refreshBtn(); } })),
 			h("div", { class: "fl" }, h("span", { class: "lb" }, "Group label"), h("input", { class: "c1", value: s.groupLabel, maxlength: "60", placeholder: "Optional (e.g. GitHub)", oninput: (e) => { s.groupLabel = e.target.value; } })),

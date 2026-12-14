@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+
 import { createExecutionContext, env, reset, waitOnExecutionContext } from "cloudflare:test";
 import { expect, it } from "vitest";
 import { primeAccessKeys } from "../src/access";
 import { accountStub } from "../src/account/stub";
+import { ADMIN_JS } from "../src/admin/app";
 import { directory } from "../src/household/model";
 import { mailbox } from "../src/household/runtime";
 import worker from "../src/index";
@@ -591,4 +593,26 @@ it("publishes reviewed app links to members without granting server access", asy
 	admin = await browser();
 	await approve(await change(defaults, version + 2));
 	expect(await (await admin("api/state")).json()).toMatchObject({ appLinks: defaults });
+});
+
+it("explains rule-based sorting only when contextual AI is off", () => {
+	const editor = new Function(
+		"M",
+		"h",
+		"btn",
+		ADMIN_JS.slice(
+			ADMIN_JS.indexOf("function ruleEditor("),
+			ADMIN_JS.indexOf("function splitView("),
+		) + ";return ruleEditor({})",
+	);
+	const render = (aiEnabled: boolean) =>
+		JSON.stringify(
+			editor(
+				{ aiEnabled },
+				(...args: unknown[]) => args,
+				() => null,
+			),
+		);
+	expect(render(false)).toContain("Use Match to add a rule");
+	expect(render(true)).not.toContain("Contextual AI is off");
 });
