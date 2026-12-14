@@ -3,7 +3,7 @@
 Courier is a self-hosted email, calendar and contacts server that runs in your own
 Cloudflare account. It includes native Mac and iPhone apps and webmail.
 
-**Self-hosted beta** · [Download and set up with an agent](#getting-started)
+**Internal alpha** · [Download and set up with an agent](#getting-started)
 
 <p align="center">
   <a href="docs/screenshots/mac.png"><img src="docs/screenshots/mac.png" width="37%" alt="Mac inbox with custom splits"></a>
@@ -64,7 +64,7 @@ Before asking your agent to set up Courier, decide which domain to use, who need
 a mailbox, which addresses to share and which Google accounts and calendars to
 connect. You can leave existing mail delivery unchanged while testing.
 
-[Download the beta](https://github.com/alexlmiller/courier-server/releases/tag/v1.0.0-beta.2).
+[Download the alpha](https://github.com/alexlmiller/courier-server/releases/tag/v1.0.0-beta.2).
 Open the extracted folder in Codex or Claude Code and paste this prompt.
 
 ```text
