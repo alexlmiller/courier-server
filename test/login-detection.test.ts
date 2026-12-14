@@ -19,6 +19,7 @@ import {
 } from "../src/triage";
 import { classify, keyFacts } from "../src/triage/rules";
 import { isEmbeddingEligible } from "../src/triage/semantic";
+import { LOGIN_PRIOR_SQL } from "../src/triage/signals";
 
 const enc = new TextEncoder();
 const OWN = ["alex@household.test", "alex@second.test"];
@@ -352,9 +353,21 @@ describe("Login expiry, feedback signals, and Workers AI privacy veto", () => {
 			{ kind: "owner" },
 		);
 		expect(res.status).toBe(200);
-		const prior = await runInDurableObject(stub, async (_i, state) =>
-			loginSenderPrior(new Store(state.storage, "alex"), "no-reply@substack.com"),
-		);
+		const prior = await runInDurableObject(stub, async (_i, state) => {
+			const store = new Store(state.storage, "alex");
+			const plan = store
+				.all<{ detail: string }>(
+					"EXPLAIN QUERY PLAN " + LOGIN_PRIOR_SQL,
+					'from_addr : "no-reply@substack.com"',
+					"no-reply@substack.com",
+				)
+				.map((row) => row.detail)
+				.join("\n");
+			expect(plan).toMatch(/SEARCH ts USING INDEX triage_signal_email/);
+			expect(plan).toContain("email_fts");
+			expect(loginSenderPrior(store, "reply@substack.com")).toBe(0);
+			return loginSenderPrior(store, "no-reply@substack.com");
+		});
 		expect(prior).toBe(1);
 	});
 });

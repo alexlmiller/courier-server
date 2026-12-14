@@ -1888,10 +1888,16 @@ function filterSql(
 			case "text":
 				where.push(textMatch(a, stringArg(value, key), params));
 				break;
-			case "from":
-				params.push(`%${stringArg(value, key).replace(/[\\%_]/g, "\\$&")}%`);
+			case "from": {
+				// A literal @ guarantees a token boundary. Narrow by the domain prefix
+				// when possible without losing partial local parts or display names.
+				const needle = stringArg(value, key);
+				const domain = /@([a-z0-9][a-z0-9.-]*)/i.exec(needle)?.[1];
+				if (domain) fts(ftsQuery(domain, "from_addr"));
+				params.push(`%${needle.replace(/[\\%_]/g, "\\$&")}%`);
 				where.push(`${a}.from_addr LIKE ? ESCAPE '\\'`);
 				break;
+			}
 			case "to":
 			case "cc":
 			case "bcc":

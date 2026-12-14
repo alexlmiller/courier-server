@@ -544,6 +544,17 @@ function defaultImportance(category: Category, store?: Store): Importance {
 	return "normal";
 }
 
+// from_addr includes display names and every From address. Use FTS to find
+// candidates, then check the first mailbox exactly before applying its history.
+export const LOGIN_PRIOR_SQL = `SELECT ts.kind, COUNT(*) AS n
+	FROM triage_signal ts INDEXED BY triage_signal_email
+	WHERE ts.email_id IN (
+		SELECT e.id FROM email e
+		WHERE e.rowid IN (SELECT rowid FROM email_fts WHERE email_fts MATCH ?)
+		AND lower(json_extract(e.parsed, '$.from[0].email')) = ?
+	) AND ts.kind IN ('code_used', 'is_a_code', 'not_a_code')
+	GROUP BY ts.kind`;
+
 /**
  * Per-sender login detection prior from recent `code_used` / `is_a_code` (+1) and `not_a_code` (-2)
  * signals, clamped to `[-3, +3]`.
@@ -552,12 +563,8 @@ export function loginSenderPrior(store: Store, sender: string): number {
 	const s = sender.trim().toLowerCase();
 	if (!s) return 0;
 	const rows = store.all<{ kind: string; n: number }>(
-		`SELECT ts.kind, COUNT(*) AS n
-		 FROM triage_signal ts
-		 JOIN email e ON e.id = ts.email_id
-		 WHERE ts.kind IN ('code_used', 'is_a_code', 'not_a_code')
-		   AND lower(json_extract(e.parsed, '$.from[0].email')) = ?
-		 GROUP BY ts.kind`,
+		LOGIN_PRIOR_SQL,
+		'from_addr : "' + s.replaceAll('"', '""') + '"',
 		s,
 	);
 	let score = 0;

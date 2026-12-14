@@ -31,22 +31,25 @@ function inboxSplits(store: Store): InboxSplit[] {
 }
 
 // Match the reader's unread dot. Membership comes from Inbox mail, but an unseen
-// non-draft anywhere in the same thread makes the conversation unread. Group once
-// for all tabs. HAVING checks unread once per thread, even for long conversations.
+// non-draft anywhere in the same thread makes the conversation unread. Check once
+// per Inbox thread before collecting categories and importance for unread threads.
 // Only distinct combinations of categories go back to the Worker.
 function unreadSplits(store: Store, tabs: InboxSplit[]): Set<string> {
 	const groups = store.all<{ important: number; categories: string }>(
 		`SELECT DISTINCT MAX(k.email_id IS NOT NULL) AS important,
 				json_group_array(DISTINCT tr.category) FILTER (WHERE tr.category IS NOT NULL) AS categories
-			FROM email_mailbox m
-			JOIN email e ON e.id = m.email_id
-			LEFT JOIN email_keyword k ON k.email_id = e.id AND k.keyword = '$important'
-			LEFT JOIN triage tr ON tr.email_id = e.id
+			FROM (
+			SELECT e.thread_id FROM email_mailbox m JOIN email e ON e.id=m.email_id
 			WHERE m.mailbox_id = (SELECT id FROM mailbox WHERE role = 'inbox')
 			GROUP BY e.thread_id
 			HAVING EXISTS (SELECT 1 FROM email u WHERE u.thread_id = e.thread_id
 				AND NOT EXISTS (SELECT 1 FROM email_keyword uk
-					WHERE uk.email_id = u.id AND uk.keyword IN ('$seen', '$draft')))`,
+					WHERE uk.email_id = u.id AND uk.keyword IN ('$seen', '$draft')))
+		) AS unread CROSS JOIN email e ON e.thread_id=unread.thread_id
+			CROSS JOIN email_mailbox m ON m.email_id=e.id AND m.mailbox_id=(SELECT id FROM mailbox WHERE role='inbox')
+			LEFT JOIN email_keyword k ON k.email_id = e.id AND k.keyword = '$important'
+			LEFT JOIN triage tr ON tr.email_id = e.id
+			GROUP BY e.thread_id`,
 	);
 	const unread = new Set<string>();
 	const important = tabs.some((s) => s.id === "important");

@@ -131,6 +131,10 @@ describe("Email/query with a top-level OR filter", () => {
 			// LIKE wildcards in `from` are literal.
 			expect(q({ filter: { from: "%" } })).toEqual([]);
 			expect(q({ filter: { from: "ann@" } })).toHaveLength(4);
+			expect(q({ filter: { from: "nn@EXAMPLE.c" } })).toHaveLength(4);
+			expect(q({ filter: { from: "ann@example_test" } })).toEqual([]);
+			expect(q({ filter: { from: "ann@ex%" } })).toEqual([]);
+			expect(q({ filter: { from: "@example.org" } })).toEqual([]);
 		});
 	});
 });
