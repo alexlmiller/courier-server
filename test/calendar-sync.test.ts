@@ -115,6 +115,25 @@ describe("sync rule decisions", () => {
 		});
 	});
 
+	it.each(["busy", "label", "private", "full"] as const)(
+		"masks a private source even in %s mode",
+		(showAs) => {
+			expect(
+				decide(
+					occ({ isPrivate: true, url: "https://example.test/meeting" }),
+					set({ showAs, label: "Personal" }),
+					never,
+				),
+			).toMatchObject({
+				title: "Busy",
+				description: "",
+				location: "",
+				url: "",
+				isPrivate: false,
+			});
+		},
+	);
+
 	it("skips what holds no time", () => {
 		expect(decide(occ({ isCopy: true }), set(), never)).toBe("copy");
 		expect(decide(occ({ cancelled: true }), set(), never)).toBe("cancelled");
@@ -227,6 +246,54 @@ function occurrences(dav: DavHandler, calendarId: string): Occ[] {
 }
 
 describe("applying a sync rule", () => {
+	it("redacts a previously detailed copy even when the source title stays Busy", async () => {
+		await inStore((store, dav) => {
+			const source = calendar(dav, "work");
+			const dest = calendar(dav, "home");
+			const edit = (extra: string[]) =>
+				store.tx(() =>
+					dav.upsertGoogleObject(
+						source,
+						"private",
+						event("private", "20261209T170000Z", "20261209T180000Z", ["SUMMARY:Busy", ...extra]),
+						NOW,
+					),
+				);
+			const details = ["DESCRIPTION:Initial", "URL:https://example.test/private"];
+			edit(details);
+			const [r] = createRules(store, { sourceId: source, destId: dest, showAs: "full" }, NOW);
+			if (!r) throw new Error("Missing rule");
+			expect(run(store, dav, r.id)).toMatchObject({ added: 1 });
+			const uid = occurrences(dav, dest)[0]?.uid;
+			if (!uid) throw new Error("Missing copy");
+			for (const change of [{ color: "3" }, { showAs: "private" }]) {
+				updateRule(store, r.id, change, false, NOW);
+				expect(run(store, dav, r.id)).toMatchObject({ updated: 1 });
+			}
+			expect(occurrences(dav, dest)[0]).toMatchObject({
+				uid,
+				isPrivate: true,
+				description: "Initial",
+				color: "3",
+			});
+			edit(["DESCRIPTION:Changed", "URL:https://example.test/private"]);
+			expect(run(store, dav, r.id)).toMatchObject({ updated: 1 });
+			edit(["DESCRIPTION:Changed", "URL:https://example.test/changed"]);
+			expect(run(store, dav, r.id)).toMatchObject({ updated: 1 });
+			edit([...details, "CLASS:CONFIDENTIAL"]);
+			expect(run(store, dav, r.id)).toMatchObject({ updated: 1 });
+			expect(occurrences(dav, dest)[0]).toMatchObject({
+				uid,
+				title: "Busy",
+				isPrivate: false,
+				description: "",
+				url: "",
+				location: "",
+			});
+			expect(dav.getObjectDataByUid(dest, uid)).not.toMatch(/DESCRIPTION:|URL:|LOCATION:/);
+			expect(run(store, dav, r.id)).toMatchObject({ updated: 0 });
+		});
+	});
 	it("copies each occurrence once, follows moves, and removes what is gone", async () => {
 		await inStore((store, dav) => {
 			const work = calendar(dav, "work");

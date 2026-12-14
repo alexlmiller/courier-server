@@ -142,6 +142,7 @@ export interface Occ {
 	reply: Reply;
 	isCopy: boolean;
 	eventType: string;
+	color?: string | null;
 }
 
 /** The instant of a date or date-time value. Local time is read in `tz`, or as UTC without one. */
@@ -245,6 +246,7 @@ export function readOccurrences(expanded: string, me: Set<string>): Occ[] {
 			reply: replyOf(c, me),
 			isCopy: COPY_UID.test(uid) || !!prop(c, RULE_PROP),
 			eventType: (prop(c, EVENT_TYPE_PROP)?.value ?? "").trim(),
+			color: prop(c, COLOR_PROP)?.value.trim() || null,
 		});
 	}
 	return out;
@@ -317,7 +319,7 @@ export function decide(
 	}
 	if (!o.allDay && s.hours && !inHours(o.start, s.hours)) return "hours";
 	// A private source event never shows its details, whatever the rule says.
-	const showAs = s.showAs === "full" && o.isPrivate ? "busy" : s.showAs;
+	const showAs = o.isPrivate ? "busy" : s.showAs;
 	const details = showAs === "private" || showAs === "full";
 	return {
 		start: o.start,
@@ -375,14 +377,18 @@ export function copyIcs(
 }
 
 /** Whether the object on the destination still says what the rule wants. */
-function sameCopy(have: Occ, want: Copy): boolean {
+function sameCopy(have: Occ, want: Copy, color: string | null): boolean {
 	return (
 		have.start === want.start &&
 		have.end === want.end &&
 		have.allDay === want.allDay &&
 		have.title === want.title &&
 		have.free === want.free &&
-		have.location === want.location
+		have.location === want.location &&
+		have.description === want.description &&
+		have.url === want.url &&
+		have.isPrivate === want.isPrivate &&
+		(have.color ?? null) === color
 	);
 }
 
@@ -596,7 +602,7 @@ export function applyRule(
 				res.dismissed++;
 				continue;
 			}
-			if (have && sameCopy(have, w.copy)) continue;
+			if (have && sameCopy(have, w.copy, s.color)) continue;
 			if (!room()) continue;
 			store.run(
 				"UPDATE cal_sync_copy SET start_at = ?, end_at = ? WHERE rule_id = ? AND occ_key = ?",

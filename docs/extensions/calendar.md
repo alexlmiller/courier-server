@@ -240,7 +240,7 @@ Copies the busy time of calendar `sourceId` onto calendar `destId`, one event pe
 | --- | --- | --- |
 | `id` | `Id` | Server-set |
 | `sourceId`, `destId` | `Id` | Calendar collection ids (`CalendarAccount/get` `calendars`). Immutable. `destId` must be writable: not a feed, not a `read-only` mirror |
-| `showAs` | `String` | `busy` (title "Busy"), `label` (title `label`), `private` (title, place, notes and link, marked private), `full` (the same, not private). Default `busy`. A private source event is always copied as `busy` |
+| `showAs` | `String` | `busy` (title "Busy"), `label` (title `label`), `private` (title, place, notes and link, marked private), `full` (the same, not private). Default `busy`. A `PRIVATE` or `CONFIDENTIAL` source is always copied as `busy` |
 | `label` | `String` | At most 80 characters. Required for `showAs: "label"` |
 | `color` | `String\|null` | Google event color id `"1"` to `"11"`, or `null` for the calendar's own |
 | `noReply` | `String` | An invitation the owner hasn't answered: `busy` (default), `free` (copied as free) or `skip` |
