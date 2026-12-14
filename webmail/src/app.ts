@@ -889,7 +889,12 @@ document.addEventListener("keydown", (event) => {
 		else if (key === "l") account();
 		return;
 	}
-	if ((key === "Enter" || key === " ") && event.target instanceof HTMLButtonElement) return;
+	if (
+		(key === "Enter" || key === " ") &&
+		event.target instanceof Element &&
+		event.target.closest("button,summary")
+	)
+		return;
 	const keys: Record<string, () => void> = {
 		g: () => {
 			goUntil = Date.now() + 1400;

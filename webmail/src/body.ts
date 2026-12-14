@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { canFold, type Line, type Marker, markerFor, sections } from "./sections.js";
 import type { Email } from "./types.js";
 
 // Parse only inside an inert template. Rebuild a small semantic subset from scratch.
@@ -74,7 +75,7 @@ function link(url: URL, text: string) {
 	return button;
 }
 
-function markup(value: string) {
+function markup(value: string, markers?: WeakMap<Node, Marker>) {
 	const source = document.createElement("template");
 	source.innerHTML = value;
 	const result = document.createDocumentFragment();
@@ -102,7 +103,20 @@ function markup(value: string) {
 			return;
 		}
 		const out = safe.has(tag) ? document.createElement(tag) : parent;
-		if (out !== parent) parent.append(out);
+		if (out !== parent) {
+			parent.append(out);
+			if (markers) {
+				const marker = markerFor(
+					tag,
+					input.id,
+					[input.getAttribute("class"), input.getAttribute("data-smartmail")]
+						.filter(Boolean)
+						.join(" "),
+					input.getAttribute("type") || "",
+				);
+				if (marker) markers.set(out, marker);
+			}
+		}
 		for (const child of input.childNodes) visit(child, out, depth + 1);
 	}
 	for (const child of source.content.childNodes) visit(child, result, 0);
@@ -135,27 +149,128 @@ export function plainText(email: Email) {
 	return result.textContent?.trim() || "";
 }
 
+function linkify(el: HTMLElement, text: string) {
+	let pos = 0;
+	for (const match of text.matchAll(/https?:\/\/[^\s<>"']+/gi)) {
+		const href = match[0].replace(/[),.;!?]+$/, "");
+		const url = webUrl(href);
+		if (!url) continue;
+		el.append(text.slice(pos, match.index), link(url, href));
+		pos = match.index + href.length;
+	}
+	el.append(text.slice(pos));
+}
+
+function fold(el: HTMLElement, content: DocumentFragment | string) {
+	const details = document.createElement("details");
+	details.className = "message-fold";
+	const summary = document.createElement("summary");
+	summary.setAttribute("aria-label", "Show full message");
+	details.ontoggle = () => {
+		summary.setAttribute("aria-label", details.open ? "Collapse message" : "Show full message");
+	};
+	details.append(summary);
+	if (typeof content === "string") linkify(details, content);
+	else details.append(content);
+	el.append(details);
+}
+
+function plainBody(el: HTMLElement, text: string, email: Email) {
+	const lines = text.split(/\r\n?|\n/);
+	const { signature, history } = sections(
+		lines.map((text) => ({ text })),
+		email,
+	);
+	const start = signature ?? history;
+	if (start === undefined) return linkify(el, text);
+	linkify(el, lines.slice(0, start).join("\n").trimEnd());
+	fold(el, lines.slice(start).join("\n"));
+}
+
+function foldMarkup(el: HTMLElement, markers: WeakMap<Node, Marker>, email: Email) {
+	const lines: (Line & { node: Node })[] = [];
+	let layout = false;
+	let current: (typeof lines)[number] | undefined;
+	function read(node: Node, parent?: Marker) {
+		if (layout) return;
+		const tag = node instanceof Element ? node.localName : "";
+		let marker = parent ?? markers.get(node);
+		// A signature can itself be a table or a Thunderbird pre. Leave other
+		// table layouts and code samples alone.
+		if (/^(?:table|pre|code)$/.test(tag) && marker !== "signature") {
+			layout = true;
+			return;
+		}
+		// Gmail sometimes wraps inline answers and multiple quotes in one div.
+		if (
+			!parent &&
+			marker === "quote" &&
+			tag === "div" &&
+			node instanceof Element &&
+			node.querySelector("blockquote")
+		)
+			marker = undefined;
+		const block = /^(?:p|div|li|br|hr|h[1-6]|blockquote|table|pre)$/.test(tag);
+		if (block) current = undefined;
+		if (node.nodeType === Node.TEXT_NODE || tag === "button" || tag === "hr") {
+			const text = node.textContent ?? "";
+			if (!current && (text.trim() || marker === "rule")) {
+				current = { text: "", marker, node };
+				lines.push(current);
+			}
+			if (current) {
+				if (text.trim() && current.marker !== marker) current.marker = undefined;
+				current.text += text;
+			}
+		} else {
+			for (const child of node.childNodes) read(child, marker);
+		}
+		if (block) current = undefined;
+	}
+	read(el);
+	if (layout) return;
+	const { signature, history } = sections(lines, email);
+	const start = signature ?? history;
+	if (start === undefined) return;
+	let node = lines[start]?.node;
+	if (!node) return;
+	// Move a single sanitized tail, preserving the original order and link handlers.
+	while (node.parentNode && node.parentNode !== el && !node.previousSibling) node = node.parentNode;
+	const range = document.createRange();
+	range.selectNodeContents(el);
+	range.setStartBefore(node);
+	const tail = range.extractContents();
+	while (el.lastChild && !el.lastChild.textContent?.trim() && el.lastChild.nodeName !== "HR")
+		el.lastChild.remove();
+	fold(el, tail);
+}
+
 export function body(email: Email) {
 	const el = document.createElement("div");
 	el.className = "message-body";
 	const html = parts(email, true);
 	const useHtml = html.some((p) => p.value.trim());
-	if (useHtml) el.append(markup(html.map((p) => p.value).join("\n")));
+	const selected = useHtml ? html : parts(email, false);
+	const incomplete = selected.some((v) => v.isTruncated || v.isEncodingProblem);
+	const fold =
+		!incomplete &&
+		selected.length === 1 &&
+		selected[0] &&
+		selected[0].value.length < 256_000 &&
+		canFold(email);
+	if (useHtml) {
+		const markers = fold ? new WeakMap<Node, Marker>() : undefined;
+		el.append(markup(html.map((p) => p.value).join("\n"), markers));
+		if (markers) foldMarkup(el, markers, email);
+	}
 	if (!el.textContent?.trim()) {
 		el.replaceChildren();
 		el.classList.add("plain");
 		const text = plainText(email) || email.preview || "This message has no text.";
-		let pos = 0;
-		for (const match of text.matchAll(/https?:\/\/[^\s<>"']+/gi)) {
-			const href = match[0].replace(/[),.;!?]+$/, "");
-			const url = webUrl(href);
-			if (!url) continue;
-			el.append(text.slice(pos, match.index), link(url, href));
-			pos = match.index + href.length;
-		}
-		el.append(text.slice(pos));
+		if (!useHtml && fold) plainBody(el, text, email);
+		else linkify(el, text);
 	}
-	if (parts(email, useHtml).some((v) => v.isTruncated || v.isEncodingProblem)) {
+	if (incomplete) {
 		const warning = document.createElement("p");
 		warning.className = "warning";
 		warning.textContent = "Some of this message could not be displayed.";

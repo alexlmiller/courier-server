@@ -627,6 +627,33 @@ summary {
 	border: none;
 	border-top: 1px solid var(--line);
 }
+.message-fold {
+	margin-top: 8px;
+}
+.message-body .message-fold > summary {
+	display: flex;
+	align-items: center;
+	width: fit-content;
+	min-height: 24px;
+	list-style: none;
+	color: var(--muted);
+}
+.message-fold > summary::-webkit-details-marker {
+	display: none;
+}
+.message-fold > summary::before {
+	content: "•••";
+	width: 34px;
+	border-radius: 999px;
+	background: var(--line);
+	font-size: 13px;
+	line-height: 16px;
+	text-align: center;
+}
+.message-fold > summary:is(:hover, :focus-visible) {
+	color: var(--ink);
+	outline-offset: -1px;
+}
 .message-link {
 	display: inline;
 	overflow-wrap: anywhere;
@@ -962,6 +989,10 @@ summary {
 	}
 }
 @media (pointer: coarse) {
+	.message-body .message-fold > summary {
+		min-width: 44px;
+		min-height: 44px;
+	}
 	.row .select::before {
 		inset: -15px;
 	}
