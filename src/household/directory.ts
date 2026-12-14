@@ -565,7 +565,32 @@ export class DirectoryDO extends DurableObject<Env> {
 		return { version: s.version, password, change: c };
 	}
 	async transition() {
-		return this.load<Change>("switch") ?? null;
+		return this.load<Change & { abortBy?: string }>("switch") ?? null;
+	}
+	// Record the confirmed direction before touching either writer. A crash
+	// during cancellation must never turn Resume back into an activation.
+	async cancelling(change: string, by: string) {
+		const c = this.load<Change & { abortBy?: string }>("switch");
+		check(c && c.id === change && c.action.op === "activate" && !c.abortBy);
+		check(sessionFor(this.state(), by).operator);
+		this.put("switch", { ...c, abortBy: by });
+	}
+	async cancelled(change: string) {
+		const c = this.load<Change & { abortBy?: string }>("switch");
+		check(c && c.id === change && c.action.op === "activate" && c.abortBy);
+		const s = this.state();
+		s.version++;
+		s.audit.unshift({
+			by: c.abortBy,
+			actor: "browser",
+			op: "activate",
+			cancelled: true,
+			at: Date.now(),
+			version: s.version,
+		});
+		s.audit = s.audit.slice(0, 100);
+		this.put("directory", s);
+		this.ctx.storage.sql.exec("DELETE FROM config WHERE id='switch'");
 	}
 	async switched(change: string) {
 		const c = this.load<Change>("switch");

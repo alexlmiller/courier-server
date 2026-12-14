@@ -84,6 +84,7 @@ function logins(result: Overview) {
 
 async function serverSettings(env: Env, result: Overview, includeAccess = false) {
 	const active = logins(result);
+	const switching = await directory(env).transition();
 	const {
 		accounts,
 		aliases,
@@ -121,7 +122,9 @@ async function serverSettings(env: Env, result: Overview, includeAccess = false)
 		agentPolicy: !!env.CF_ACCESS_AGENT_POLICY_ID,
 		emailBound: !!env.EMAIL,
 		signOutEnabled: !!env.ACCESS_MCP_AUD && canRevokeMcpSessions(env),
-		switching: (await directory(env).transition())?.action ?? null,
+		switching: switching?.action ?? null,
+		switchId: switching?.id,
+		cancelling: !!switching?.abortBy,
 		approve: env.PUBLIC_ORIGIN + "/admin/server/",
 		...(includeAccess ? { access: await accessPreview(env, active) } : {}),
 	};
@@ -228,16 +231,12 @@ export async function applyOrdinary(env: Env, h: Session, planId: string) {
 	return applySetting(env, plan);
 }
 
-async function switchWriter(env: Env, plan: Change) {
+async function switchWriter(env: Env, plan: Change & { abortBy?: string }, abortBy?: string) {
 	const act = plan.action;
 	if (act.op !== "activate") throw new Error("Invalid target");
 	const target = await mailbox(env.BASE_ENV!, act.account);
-	const next = namedStub(target, act.target);
-	// Approval validated the target before persisting this transition. Both RPCs can replay.
-	const { sending, handedOver } = await accountStub(target).fence(act.target);
-	const result = await next.activate(await liveGrantIds(target), plan.id);
-	await directory(env).switched(plan.id);
-	return { result, inTransport: sending, handedOver };
+	const grants = abortBy || plan.abortBy ? [] : await liveGrantIds(target);
+	return accountStub(target).finishSwitch(plan.id, grants, abortBy);
 }
 const router = new Hono<{ Bindings: Env }>();
 export const householdRoutes = router;
@@ -281,7 +280,7 @@ for (const scope of ["account", "server"] as const) {
 				if (actionScope(parsed.op) !== scope) return c.text("Wrong settings page", 403);
 				return c.json(await planChange(env, p, parsed, version));
 			}
-			if (["backup", "restore", "resume", "compare"].includes(cmd)) {
+			if (["backup", "restore", "resume", "abort-options", "abort", "compare"].includes(cmd)) {
 				if (scope !== "server" || !p.operator) return c.text("Server admin required", 403);
 				const result = await d.overview(p);
 				if (!result.operator) return c.text("Server admin required", 403);
@@ -302,10 +301,15 @@ for (const scope of ["account", "server"] as const) {
 					throw new Error("Check restore target");
 				return c.json(await namedStub(target, name).restore({ self: name, epoch: input.epoch }));
 			}
-			if (cmd === "resume") {
+			if (cmd === "resume" || cmd === "abort-options" || cmd === "abort") {
 				const change = await d.transition();
-				if (!change || change.by !== p.principal) throw new Error("No pending restore");
-				return c.json(await switchWriter(env, change));
+				if (!change || change.id !== planId)
+					return c.text("No matching restore. Refresh first.", 409);
+				if (cmd === "resume") return c.json(await switchWriter(env, change));
+				if (cmd === "abort-options") return c.json(await stub.abortConfirmation(change.id));
+				if (!assertion || !(await stub.abortConfirmation(change.id, assertion)).verified)
+					return c.text("Passkey confirmation failed.", 403);
+				return c.json(await switchWriter(env, change, p.principal));
 			}
 			const plan = await d.lookup(p.principal, planId);
 			if (actionScope(plan.action.op) !== scope) return c.text("Wrong settings page", 403);

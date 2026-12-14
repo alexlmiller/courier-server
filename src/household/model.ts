@@ -249,6 +249,7 @@ export type State = {
 		actor: string;
 		op: Action["op"];
 		at: number;
+		cancelled?: true;
 		version: number;
 		account?: string;
 		role?: "admin" | "member";

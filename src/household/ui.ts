@@ -188,12 +188,15 @@ function toggleSetup(card,label){
 }
 const unpack=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
 const pack=b=>btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+async function assertion(o){
+ if(!o.ids.length)throw Error('Use a server admin with a registered passkey.');
+ const a=await navigator.credentials.get({publicKey:{challenge:unpack(o.challenge),rpId:o.rpId,userVerification:'required',allowCredentials:o.ids.map(id=>({type:'public-key',id:unpack(id)}))}});
+ return {id:a.id,clientDataJSON:pack(a.response.clientDataJSON),authenticatorData:pack(a.response.authenticatorData),signature:pack(a.response.signature)};
+}
 async function confirmPlan(c,readValue){
  const body={planId:c.id};
  if(readValue)body.value=await readValue();
- const o=await api('options',{planId:c.id});
- const a=await navigator.credentials.get({publicKey:{challenge:unpack(o.challenge),rpId:o.rpId,userVerification:'required',allowCredentials:o.ids.map(id=>({type:'public-key',id:unpack(id)}))}});
- body.assertion={id:a.id,clientDataJSON:pack(a.response.clientDataJSON),authenticatorData:pack(a.response.authenticatorData),signature:pack(a.response.signature)};
+ body.assertion=await assertion(await api('options',{planId:c.id}));
  const result=await api('approve',body);
  const change=c.action;
  const addsPeople=change.op==='sharedInbox'&&change.members.some(m=>m.create);
@@ -748,7 +751,7 @@ function changes(){
  const labels={account:'Account created',sharedInbox:'Shared inbox and permissions created',role:'Role changed',suspend:'Account status changed',access:'Access sync',share:'Shared inbox access',routing:'Incoming mail',alias:'Mail alias',sending:'Outgoing mail',clients:'Client protocols',secret:'Server credential',activate:'Restore activation',apps:'App links',signOut:'Agent sign-out'};
  if(!state.audit.length)log.append(el('p','No approved changes yet.','empty'));
  for(const item of state.audit){
-  const title=(labels[item.op]||item.op)+(item.account?' · '+address(item.account)+' → '+roles[item.role]:'');
+  const title=(item.cancelled?'Restore cancelled':labels[item.op]||item.op)+(item.account?' · '+address(item.account)+' → '+roles[item.role]:'');
   row(log,title,address(item.by)+' · '+(item.actor==='browser'?'Browser':item.actor),el('small',new Date(item.at).toLocaleString()));
  }
 }
@@ -790,7 +793,20 @@ function render(){
  $('panels').setAttribute('aria-busy','false');
  if(state.switching){
   const restore=panel('Restore in progress',describe(state.switching)[1]);
-  restore.append(actions(btn('Resume activation',async()=>{const result=await api('resume',{});await load();notice(JSON.stringify(result,null,2))},'pri')));
+  const planId=state.switchId;
+  async function finish(cancel){
+   const body={planId};
+   if(cancel)body.assertion=await assertion(await api('abort-options',body));
+   const result=await api(cancel?'abort':'resume',body);
+   await load();
+   notice((result.cancelled?'Original mailbox retained.':'Restore activated.')+' Review held sends before releasing anything.\n'+JSON.stringify(result,null,2));
+  }
+  const controls=actions(btn(state.cancelling?'Resume cancellation':'Resume activation',()=>finish(false),'pri'));
+  if(!state.cancelling){
+   restore.append(el('p','Cancel to keep the original mailbox. If the restore is already live, Courier will finish the switch instead.'));
+   controls.append(btn('Cancel with passkey',()=>finish(true)));
+  }
+  restore.append(controls);
   return;
  }
  showPending();

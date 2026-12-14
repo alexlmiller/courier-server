@@ -820,7 +820,7 @@ export class AccountDO extends DurableObject<Env> {
 	 * Returns the sends that object had in transport when it was fenced (fence()). Every send still
 	 * queued here was handed over by fence(), so it is held when this object goes live.
 	 */
-	async unfence(self: string): Promise<FenceResult> {
+	async unfence(self: string, quarantineOnly = false): Promise<FenceResult> {
 		const sql = this.ctx.storage.sql;
 		const generation = () => getState(sql, "handoff_gen") ?? "0";
 		// A repeated rollback, or one that lost a race with another, returns the first one's result
@@ -844,7 +844,12 @@ export class AccountDO extends DurableObject<Env> {
 		this.unfencing++;
 		let fenced: FenceResult;
 		try {
-			fenced = to ? await namedStub(this.env, to).fence(self) : { sending: [], handedOver: [] };
+			fenced = to
+				? await namedStub(this.env, to).fence(self, undefined, undefined, quarantineOnly)
+				: { sending: [], handedOver: [] };
+			// Both writers are now fenced. Return committed deliveries from the
+			// quarantine before resuming ingestion on the original writer.
+			if (to && quarantineOnly) await this.returnDeliveries(to, self);
 		} finally {
 			this.unfencing--;
 		}
@@ -1004,11 +1009,15 @@ export class AccountDO extends DurableObject<Env> {
 		target: string,
 		waitMs = FENCE_SEND_WAIT_MS,
 		drainMs = FENCE_DRAIN_MS,
+		quarantineOnly = false,
 	): Promise<FenceResult> {
 		const sql = this.ctx.storage.sql;
 		const again = () => this.mode() === "fenced" && getState(sql, "fenced_to") === target;
+		if (quarantineOnly && again() && getState(sql, "prior_mode") !== "quarantine")
+			throw new Error("The restore already went live");
 		const check = () => {
 			const mode = this.mode();
+			if (quarantineOnly && mode !== "quarantine") throw new Error("The restore already went live");
 			if (mode && mode !== "quarantine")
 				throw new Error(`only the live object can be fenced, not a ${mode}`);
 			return mode;
@@ -2081,6 +2090,34 @@ export class AccountDO extends DurableObject<Env> {
 			// Already closing.
 		}
 		return false;
+	}
+
+	// A sole administrator may be recovering their own mailbox. Its original
+	// passkeys can still confirm cancellation while all ordinary writes are fenced.
+	async abortConfirmation(change: string, assertion?: AssertionInput) {
+		if (!household(this.base)) throw new Error("Households disabled");
+		const pending = await directory(this.base).transition();
+		if (!pending || pending.id !== change || pending.action.op !== "activate" || pending.abortBy)
+			throw new Error("No pending restore");
+		const digest = await consentDigest("cancel-restore:" + change);
+		if (
+			this.mode() !== "fenced" ||
+			pending.action.account !== this.env.ACCOUNT_ID ||
+			getState(this.ctx.storage.sql, "fenced_to") !== pending.action.target
+		)
+			this.requireLive();
+		if (!assertion)
+			return {
+				challenge: newChallenge(this.store, "agent-key", digest),
+				ids: listPasskeys(this.store).map((p) => p.id),
+				rpId: this.relyingParty().id,
+			};
+		try {
+			await verifyPasskey(this.store, this.relyingParty(), assertion, digest, "agent-key");
+			return { verified: true };
+		} catch {
+			return { verified: false };
+		}
 	}
 
 	/** Passkeys (src/passkeys.ts): what the consent and admin pages call. */
@@ -4411,6 +4448,98 @@ export class AccountDO extends DurableObject<Env> {
 			});
 		} else {
 			store.tx(() => store.setMeta(TRIAGE_VERSION_META, String(RULES_VERSION)));
+		}
+	}
+
+	// One coordinator per original writer. On a restart the directory change
+	// and target activation ID are authoritative, not a previous RPC response.
+	private switchingWriter = false;
+	async finishSwitch(change: string, grants: string[], abortBy?: string) {
+		if (!household(this.base) || this.switchingWriter) throw new Error("Restore in progress");
+		this.switchingWriter = true;
+		try {
+			const d = directory(this.base);
+			const pending = await d.transition();
+			const self = objectName(this.env);
+			if (
+				!pending ||
+				pending.id !== change ||
+				pending.action.op !== "activate" ||
+				pending.action.account !== this.env.ACCOUNT_ID ||
+				!accountStub(this.env).id.equals(this.ctx.id)
+			)
+				throw new Error("No pending restore");
+			const name = pending.action.target;
+			const next = namedStub(this.env, name);
+			if (abortBy || pending.abortBy) {
+				if (abortBy) await d.cancelling(change, abortBy);
+				const status = await next.backupStatus();
+				// An activation can commit before its RPC reply arrives. Never roll
+				// back a writer that may have already accepted new writes.
+				if (!status.mode && status.activation_id === change) {
+					await d.switched(change);
+					return { activated: true, epoch: status.epoch };
+				}
+				if (
+					status.mode !== "quarantine" &&
+					!(
+						status.mode === "fenced" &&
+						status.fenced_to === self &&
+						status.prior_mode === "quarantine"
+					)
+				)
+					throw new Error("Unexpected restore target");
+				let report: FenceResult = { sending: [], handedOver: [] };
+				if (this.mode()) {
+					if (this.mode() !== "fenced" || getState(this.ctx.storage.sql, "fenced_to") !== name)
+						throw new Error("Unexpected original writer");
+					report = await this.unfence(self, true);
+				}
+				await d.cancelled(change);
+				return { cancelled: true, inTransport: report.sending, handedOver: report.handedOver };
+			}
+			const { sending, handedOver } = await this.fence(name);
+			const result = await next.activate(grants, change);
+			await d.switched(change);
+			return { result, inTransport: sending, handedOver };
+		} finally {
+			this.switchingWriter = false;
+		}
+	}
+
+	async pendingDeliveries(self: string, after: string) {
+		const sql = this.ctx.storage.sql;
+		if (
+			this.mode() !== "fenced" ||
+			getState(sql, "prior_mode") !== "quarantine" ||
+			getState(sql, "fenced_to") !== self
+		)
+			throw new Error("The target is not returning deliveries");
+		return this.store.all<Omit<ReceiptRecord, "rawKey" | "accountId"> & { forward: string | null }>(
+			"SELECT id AS receiptId, received_at AS receivedAt, mail_from AS mailFrom, rcpt_to AS rcptTo, source, size, sha256, auth_results AS authResults, forward_to AS forwardTo, forward_state AS forward FROM receipt WHERE status='received' AND id>? ORDER BY id LIMIT 100",
+			after,
+		);
+	}
+	private async returnDeliveries(target: string, self: string) {
+		let after = "";
+		const store = this.store;
+		for (;;) {
+			const page = await namedStub(this.env, target).pendingDeliveries(self, after);
+			if (!page.length) return;
+			store.tx(() => {
+				for (const r of page) {
+					after = r.receiptId;
+					if (store.one("SELECT 1 AS x FROM tombstone WHERE receipt_id=?", after)) continue;
+					this.insertReceipt(store, {
+						...r,
+						accountId: this.env.ACCOUNT_ID,
+						rawKey: rawKey(after),
+					});
+					if (r.forward === "accepted" || r.forward === "failed")
+						this.applyForward(store, after, r.forward);
+				}
+			});
+			if (page.length < 100) return;
 		}
 	}
 
