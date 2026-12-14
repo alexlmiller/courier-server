@@ -627,6 +627,33 @@ summary {
 	border: none;
 	border-top: 1px solid var(--line);
 }
+.message-folds {
+	display: flex;
+	flex-wrap: wrap;
+	column-gap: 16px;
+	margin-top: 8px;
+}
+.message-folds details {
+	min-width: 0;
+}
+.message-folds details[open] {
+	width: 100%;
+}
+.message-body .message-folds summary {
+	width: fit-content;
+	padding-block: 6px;
+	font-size: 13px;
+	font-weight: 500;
+	color: var(--muted);
+	white-space: normal;
+}
+.message-folds summary:focus-visible {
+	outline-offset: -1px;
+}
+.message-folds summary:hover,
+.message-folds summary:focus-visible {
+	color: var(--accent);
+}
 .message-link {
 	display: inline;
 	overflow-wrap: anywhere;
