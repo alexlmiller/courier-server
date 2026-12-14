@@ -215,5 +215,11 @@ tested your recovery path. Existing single-user installations need a separate mi
 
 Open **Server → Server health** to see receipt, job, sending,
 Google and replica counters across active mailboxes. Unavailable and suspended mailboxes
-are excluded. Check Cloudflare queue and storage metrics separately. **Download support
-report** exports the check time, counts and suggested actions. Review it before sharing.
+are excluded. Check Cloudflare queue and storage metrics separately.
+
+After fixing the cause, confirm the mailbox and count under **Repair delivery**.
+Retry up to 10 failed receipts or rebuild missing Sent copies at a time. This never
+resends mail or retries forwarding. Refresh to check the result.
+
+**Download support report** exports only the check time, aggregate counts and
+suggested actions. Review it before sharing.

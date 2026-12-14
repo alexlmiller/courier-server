@@ -47,20 +47,44 @@ export function readMailboxHealth(store: Store, databaseBytes: number): Counts {
 	return { ...row, databaseBytes };
 }
 
-export async function healthReport(env: Env) {
+type Repair = {
+	account: string;
+	kind: "receipts" | "copies";
+	count: number;
+	expires: number;
+	token: string;
+};
+
+async function operatorOverview(env: Env) {
 	const h = env.HOUSEHOLD;
-	if (!household(env) || !h?.operator || h.agent || h.app) return null;
+	if (!household(env) || !h?.operator || h.agent || h.app || h.device) return null;
 	const overview = await directory(env).overview(h);
 	if (!overview.operator || !overview.accounts) return null;
+	return { principal: overview.principal, version: overview.version, accounts: overview.accounts };
+}
+
+export async function healthReport(env: Env, repairs?: Repair[]) {
+	const overview = await operatorOverview(env);
+	if (!overview) return null;
 	const active = overview.accounts.filter((a) => !a.suspended);
 	const totals = Object.fromEntries(fields.map((field) => [field, 0])) as Counts;
 	let unavailable = 0;
 	for (const account of active) {
 		try {
 			const scoped = await mailbox(env.BASE_ENV ?? env, account.id);
-			const counts = await accountStub(scoped).mailboxHealth();
+			const stub = accountStub(scoped);
+			const counts = await stub.mailboxHealth();
 			if (!fields.every((k) => Number.isSafeInteger(counts[k]) && counts[k] >= 0))
 				throw new Error("Invalid counters");
+			if (repairs) {
+				const plans: Repair[] = [];
+				for (const kind of ["receipts", "copies"] as const) {
+					if (!(kind === "receipts" ? counts.failedReceipts : counts.deadJobs)) continue;
+					const plan = await stub.mailboxRepair(overview.principal, overview.version, kind);
+					if (plan) plans.push({ account: account.id, kind, ...plan });
+				}
+				repairs.push(...plans);
+			}
 			for (const k of fields) totals[k] += counts[k];
 		} catch {
 			// An unavailable mailbox cannot make the remaining counts look complete.
@@ -99,7 +123,7 @@ healthRoutes.use("/admin/health/*", async (c, next) => {
 	c.header("X-Content-Type-Options", "nosniff");
 	c.header(
 		"Content-Security-Policy",
-		"default-src 'none'; script-src 'self'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+		"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",
 	);
 	await next();
 });
@@ -137,8 +161,63 @@ const groups = [
 	["Replica checks", ["replicaErrors", "staleReplicas", "uncheckedReplicas"]],
 ] as const;
 
+healthRoutes.get(`${root}repair.js`, (c) =>
+	c.body(
+		`
+for (const button of document.querySelectorAll("[data-repair]")) {
+	button.addEventListener("click", async () => {
+		if (!confirm(button.textContent + "? This queues local processing only.")) return;
+		button.disabled = true;
+		const { repair, token, expires } = button.dataset;
+		try {
+			const response = await fetch("/admin/health/" + repair + "/retry", {
+				method: "POST", headers: {"Content-Type": "application/json"},
+				body: JSON.stringify({ token, expires: Number(expires) }), redirect: "error", referrerPolicy: "same-origin"
+			});
+			if (response.ok && (await response.json()).queued) { location.reload(); return; }
+		} catch {}
+		document.getElementById("repair-status").textContent = "Refresh Server health to check the result before retrying.";
+	});
+}
+`,
+		200,
+		{ "content-type": "text/javascript; charset=utf-8" },
+	),
+);
+
+healthRoutes.post(`${root}:account/:kind/retry`, async (c) => {
+	if (
+		c.req.header("origin") !== new URL(c.env.PUBLIC_ORIGIN).origin ||
+		(c.req.header("sec-fetch-site") ?? "same-origin") !== "same-origin" ||
+		!/^application\/json(?:;|$)/i.test(c.req.header("content-type") ?? "")
+	)
+		return c.notFound();
+	const { account, kind } = c.req.param();
+	if (kind !== "receipts" && kind !== "copies") return c.notFound();
+	const approval = await c.req.json<{ token: string; expires: number }>().catch(() => null);
+	if (!approval || typeof approval.token !== "string" || !Number.isSafeInteger(approval.expires))
+		return c.notFound();
+	try {
+		const operator = await operatorOverview(c.env);
+		if (!operator?.accounts.some((a) => a.id === account && !a.suspended)) return c.notFound();
+		const target = await mailbox(c.env.BASE_ENV ?? c.env, account);
+		const result = await accountStub(target).mailboxRepair(
+			operator.principal,
+			operator.version,
+			kind,
+			approval,
+		);
+		return result ? c.json({ queued: result.count }) : c.text("Refresh Server health.", 409);
+	} catch {
+		return c.text("Check Server health before retrying.", 503);
+	}
+});
+
 healthRoutes.on("GET", [root, `${root}support.json`], async (c) => {
-	const report = await healthReport(c.env).catch(() => undefined);
+	const repairs: Repair[] = [];
+	const report = await healthReport(c.env, c.req.path === root ? repairs : undefined).catch(
+		() => undefined,
+	);
 	if (report === null) return c.notFound();
 	if (!report) return c.text("Health checks unavailable. Try again later.", 503);
 	if (c.req.path.endsWith(".json")) {
@@ -167,6 +246,14 @@ healthRoutes.on("GET", [root, `${root}support.json`], async (c) => {
 	${review ? html`<ul>${report.actions.map((text) => html`<li>${text}</li>`)}</ul>` : ""}</div>
 	</section>
 	<div class="metrics">${groups.map(([label, keys]) => html`<section class="panel"><h3>${label}</h3><dl>${keys.map(metric)}</dl></section>`)}</div>
+	${
+		repairs.length
+			? html`<section class="panel"><h2>Repair delivery</h2>
+	<p class="muted">Fix the cause first. Each retry processes up to 10 failed receipts or rebuilds missing Sent copies. It never resends or forwards mail.</p>
+	${repairs.map((r) => html`<p><button type="button" class="btn" data-repair="${r.account}/${r.kind}" data-token="${r.token}" data-expires="${r.expires}">${r.account} · ${r.kind === "receipts" ? "Retry" : "Rebuild"} ${r.count} ${r.kind === "receipts" ? (r.count === 1 ? "failed receipt" : "failed receipts") : r.count === 1 ? "Sent copy" : "Sent copies"}</button></p>`)}
+	<p role="status" id="repair-status"></p></section><script defer src="${root}repair.js"></script>`
+			: ""
+	}
 	<footer class="support">
 	<p class="muted">Totals cover checked mailboxes only. Test a restore separately. Review the report before sharing it.</p>
 	<a class="btn" href="${root}support.json" download>Download support report</a></footer></div>`;

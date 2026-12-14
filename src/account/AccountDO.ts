@@ -42,7 +42,7 @@ import { extractVCardEmails } from "../dav/vcard";
 import { type GoogleAction, googleAction, runGmailJob } from "../google/account";
 import { readActivity } from "../household/activity-log";
 import { readMailboxHealth } from "../household/health";
-import { directory, household, preferenceKeys } from "../household/model";
+import { directory, household, keyFor, preferenceKeys } from "../household/model";
 import { mailbox, scope } from "../household/runtime";
 import { contentHash, duplicateWindowMs } from "../ingest/dedupe";
 import type { IngestMessage } from "../ingest/types";
@@ -539,6 +539,54 @@ export class AccountDO extends DurableObject<Env> {
 	async mailboxHealth() {
 		this.requireLive();
 		return readMailboxHealth(this.store, this.ctx.storage.sql.databaseSize);
+	}
+	/** The browser sees the count and a short-lived approval for this exact batch, never its IDs. */
+	async mailboxRepair(
+		operator: string,
+		version: number,
+		kind: "receipts" | "copies",
+		approval?: { token: string; expires: number },
+	) {
+		this.requireLive();
+		if (!household(this.base) || !this.base.INSTALL_KEY || !["receipts", "copies"].includes(kind))
+			return null;
+		const select = () =>
+			kind === "receipts"
+				? this.store.all<{ id: string; revision: number }>(
+						"SELECT id, updated_at AS revision FROM receipt WHERE status='failed' AND forward_to IS NULL AND forward_state IS NULL ORDER BY received_at, id LIMIT 10",
+					)
+				: this.sentCopyProblems({ limit: 10 }).map((p) => ({
+						id: p.submissionId,
+						revision: p.jobId,
+					}));
+		const batch = select();
+		if (!batch.length) return null;
+		const expires = approval?.expires ?? Date.now() + 5 * 60_000;
+		const identity = JSON.stringify([
+			"repair",
+			this.ctx.id.toString(),
+			operator,
+			version,
+			kind,
+			expires,
+			batch,
+		]);
+		const token = await keyFor(this.base.INSTALL_KEY, identity);
+		const plan = { token, expires, count: batch.length };
+		if (!approval) return plan;
+		if (
+			expires <= Date.now() ||
+			token !== approval.token ||
+			JSON.stringify(batch) !== JSON.stringify(select())
+		)
+			return null;
+		// No await between comparing the snapshot and starting each guarded operation.
+		const queued = await Promise.all(
+			batch.map(({ id }) =>
+				kind === "receipts" ? this.retryReceipt(id) : this.resolveSentCopy(id, "retry"),
+			),
+		);
+		return { ...plan, count: queued.filter(Boolean).length };
 	}
 	async mailSettings() {
 		this.requireLive(true);

@@ -105,9 +105,24 @@ async function tick(env: Env) {
 	const report = await account.tick();
 	const { overdueMs, requeued, backupError } = report;
 	if (overdueMs > 10 * 60_000 || requeued > 0 || backupError) {
-		console.warn("watchdog", { overdueMs, requeued, backupError });
+		console.warn(
+			"watchdog",
+			household(env)
+				? { mailbox: env.ACCOUNT_ID, overdueMs, requeued, backupFailed: !!backupError }
+				: { overdueMs, requeued, backupError },
+		);
 	}
-	const text = alertText(report);
+	let text = alertText(report);
+	if (text && household(env)) {
+		const issues = [
+			report.receipts.length && "failed receipts",
+			report.sentCopies?.length && "missing Sent copies",
+			report.forwards.length && "unresolved forwards",
+			backupError && "backup failure",
+			alertText({ overdueMs, requeued: 0, backupError: null, forwards: [] }) && "overdue jobs",
+		].filter(Boolean);
+		text = `Mailbox ${env.ACCOUNT_ID}: ${issues.join(", ")}. Review Server health at /admin/health/.`;
+	}
 	// Forward and receipt problems are alerted once each, and only those the text names are
 	// marked; the rest repeat every run until fixed.
 	if (text && (await sendAlert(env, text))) {
