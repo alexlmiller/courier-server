@@ -19,8 +19,8 @@ Cloudflare account. It includes native Mac and iPhone apps and webmail.
 - **Inbox splits.** Start with Important and Other. Enable Marketing and Commerce,
   or [create your own splits](docs/extensions/triage.md#contextual-splits-and-methods)
   and group related messages like shipping updates.
-- **Sorting and spam filtering.** Both work from day one and learn from your contacts,
-  correspondence and corrections. [Spam filtering](docs/extensions/spam.md#hybrid-filter)
+- **Sorting and spam filtering.** Use [rules](docs/run.md#sorting) for mail you always want in a
+  specific split. Courier learns from your contacts, correspondence and corrections. [Spam filtering](docs/extensions/spam.md#hybrid-filter)
   runs on your server. Hosted AI is optional.
 - **Mail.** Use familiar Gmail search operators and keyboard shortcuts, work offline
   in the native apps, snooze conversations and get reminders if nobody replies.
@@ -64,7 +64,7 @@ Before asking your agent to set up Courier, decide which domain to use, who need
 a mailbox, which addresses to share and which Google accounts and calendars to
 connect. You can leave existing mail delivery unchanged while testing.
 
-[Download the alpha](https://github.com/alexlmiller/courier-server/archive/573797c5e13d36501a8b7170e38d0f267aaa67ea.zip).
+[Download the alpha](https://github.com/alexlmiller/courier-server/releases/download/v1.0.0-beta.4/courier-server-v1.0.0-beta.4.zip).
 Open the extracted folder in Codex or Claude Code and paste this prompt.
 
 ```text
