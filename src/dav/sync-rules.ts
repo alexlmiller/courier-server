@@ -506,6 +506,16 @@ export function applyRule(
 	const s = parseSettings(rule.settings);
 	const window = ruleWindow(s.weeks, now);
 	const res: Applied = { added: 0, updated: 0, removed: 0, dismissed: 0, more: false };
+	// The Google link may have changed since this rule was created.
+	if (readOnlyDestination(store, rule)) {
+		store.run(
+			"UPDATE cal_sync_rule SET last_check_at=?,last_error=? WHERE id=?",
+			now,
+			"Destination calendar is view only.",
+			rule.id,
+		);
+		return res;
+	}
 	whileApplying(rule.id, () => {
 		const planned = plan(dav, rule.source_id, rule.dest_id, s, me, now, window);
 		let wanted = planned.copies;
@@ -650,8 +660,16 @@ export function applyRule(
 	return res;
 }
 
+function readOnlyDestination(store: Store, rule: RuleRow): boolean {
+	return !!store.one(
+		"SELECT 1 FROM google_cal_sync WHERE collection_id=? AND mode='read-only'",
+		rule.dest_id,
+	);
+}
+
 /** Removes every copy a rule made and that hasn't ended, and forgets the rule's copies. */
 export function removeCopies(store: Store, dav: DavHandler, rule: RuleRow, now: number): number {
+	if (readOnlyDestination(store, rule)) return 0;
 	let n = 0;
 	whileApplying(rule.id, () => {
 		const rows = store.all<CopyRow>(

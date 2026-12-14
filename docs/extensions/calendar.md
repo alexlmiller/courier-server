@@ -321,6 +321,10 @@ Agents are refused.
 | `read-only` | Every `intervalMinutes` | No |
 | `two-way` | Every `intervalMinutes` | Yes, with `sendUpdates=none` |
 
+Read-only mirrors reject CalDAV edits and ignore emailed updates to mirrored events.
+Change events in Google. After a two-way push exhausts its retries, a full sync checks
+Google again. Displaced edits are available as conflicts.
+
 A Google calendar is linked to at most one collection. Relinking or changing modes invalidates
 pending writes for the previous link. Existing local events stay in their collection. A complete
 replacement listing retires absent synchronized events in batches, preserving local edits.

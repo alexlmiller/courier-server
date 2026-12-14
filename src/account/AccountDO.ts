@@ -22,6 +22,7 @@ import {
 	type GoogleSyncDeps,
 	googleClient,
 	googleTokenFor,
+	recoverGooglePush,
 	runGoogleCalPull,
 	runGoogleCalPush,
 	sweepMissing,
@@ -2631,6 +2632,8 @@ export class AccountDO extends DurableObject<Env> {
 					(e as Error).message,
 					job.id,
 				);
+				if (dead && job.kind === "google-cal-push")
+					store.tx(() => recoverGooglePush(store, job.id, Date.now()));
 				console.error("job failed", job.kind, e);
 			}
 			this.broadcast();

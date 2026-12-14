@@ -842,6 +842,86 @@ export function enqueueGooglePush(
 	});
 }
 
+// A pull may have already consumed the remote edit while the push was pending.
+// Reconcile from a full listing, but never reset a new link or superseding revision.
+export function recoverGooglePush(store: Store, jobId: string, now: number): void {
+	const job = store.one<{ payload: string }>(
+		"SELECT payload FROM job WHERE id=? AND kind='google-cal-push' AND state='dead' AND json_valid(payload)",
+		jobId,
+	);
+	if (!job) return;
+	const { collectionId, uid, binding, seq, deleted } = JSON.parse(job.payload) ?? {};
+	if (
+		typeof collectionId !== "string" ||
+		typeof uid !== "string" ||
+		!store.one(
+			"SELECT 1 FROM google_cal_sync WHERE collection_id=? AND binding=? AND mode='two-way'",
+			collectionId,
+			binding ?? "",
+		)
+	)
+		return;
+	const current = store.one<{ seq: number; data: string }>(
+		"SELECT seq,data FROM dav_object WHERE collection_id=? AND uid=?",
+		collectionId,
+		uid,
+	);
+	if (current?.seq !== (deleted ? undefined : seq)) return;
+	if (
+		current &&
+		!store.one("SELECT 1 FROM google_cal_item WHERE collection_id=? AND uid=?", collectionId, uid)
+	) {
+		// A failed insert may have no remote counterpart. Keep it on the calendar too.
+		saveConflict(store, collectionId, uid, now, current.data);
+	}
+	store.run(
+		"UPDATE google_cal_sync SET sync_token=NULL,next_page_token=NULL,last_error='google-push-failed' WHERE collection_id=?",
+		collectionId,
+	);
+	scheduleGooglePull(store, collectionId, now);
+}
+
+// A changed sequence can be an old edit to a read-only mirror or an abandoned push.
+// Only the active job for this exact revision and binding still owns the write.
+function pendingPush(
+	store: Store,
+	collectionId: string,
+	binding: string,
+	uid: string,
+	seq: number | null,
+): boolean {
+	return !!store.one(
+		`SELECT 1 FROM job WHERE kind='google-cal-push' AND state IN ('pending','running')
+		AND json_extract(payload,'$.collectionId')=? AND json_extract(payload,'$.uid')=?
+		AND COALESCE(json_extract(payload,'$.binding'),'')=?
+		AND json_extract(payload,'$.deleted')=? AND (? IS NULL OR json_extract(payload,'$.seq')=?)
+		LIMIT 1`,
+		collectionId,
+		uid,
+		binding,
+		seq === null ? 1 : 0,
+		seq,
+		seq,
+	);
+}
+
+function saveConflict(
+	store: Store,
+	collectionId: string,
+	uid: string,
+	now: number,
+	local: string | null,
+): void {
+	store.run(
+		"INSERT INTO google_cal_conflict(id,collection_id,uid,at,local_ics) VALUES(?,?,?,?,?)",
+		crypto.randomUUID(),
+		collectionId,
+		uid,
+		now,
+		local,
+	);
+}
+
 /**
  * Job `google-cal-pull`: fetches one page (up to 250 events) from Google Calendar API v3,
  * writes changes into the local CalDAV collection with zero iTIP emails, and either chains
@@ -1027,24 +1107,36 @@ export async function runGoogleCalPull(
 					: undefined;
 			const uid = byGid?.uid ?? masterByGid?.uid ?? uidOfGoogleEvent(ev);
 
-			// Echo suppression: skip non-override events whose Google etag matches our last push/pull.
-			if (!isOverride && byGid?.google_etag && ev.etag && byGid.google_etag === ev.etag) {
-				continue;
-			}
-
 			const prior = store.one<{ seq: number; last_pushed_seq: number | null }>(
 				"SELECT d.seq,g.last_pushed_seq FROM dav_object d JOIN google_cal_item g USING(collection_id,uid) WHERE d.collection_id=? AND d.uid=?",
 				payload.collectionId,
 				uid,
 			);
-			if (prior && prior.seq !== prior.last_pushed_seq) continue;
-			// A pending local delete still owns this mapping.
-			if (byGid && !prior && ev.status !== "cancelled" && cur.mode === "two-way") continue;
+			const diverged = prior ? prior.seq !== prior.last_pushed_seq : !!byGid;
+			if (diverged) {
+				if (
+					cur.mode === "import-only" ||
+					(cur.mode === "two-way" &&
+						pendingPush(store, payload.collectionId, cur.binding, uid, prior?.seq ?? null))
+				)
+					continue;
+			} else if (
+				!isOverride &&
+				byGid?.google_etag &&
+				byGid.google_etag === ev.etag &&
+				ev.status !== "cancelled"
+			) {
+				// A matching Google etag suppresses an echo only if our copy is still current.
+				continue;
+			}
 			const existingIcs = dav.getObjectDataByUid(payload.collectionId, uid);
 			const nextIcs = mergeGoogleEventIntoCal(existingIcs, { ...ev, iCalUID: uid }, page.timeZone);
 
 			if (nextIcs === null) {
-				if (dav.deleteGoogleObject(payload.collectionId, uid)) changed++;
+				if (dav.deleteGoogleObject(payload.collectionId, uid)) {
+					if (diverged) saveConflict(store, payload.collectionId, uid, now, existingIcs);
+					changed++;
+				}
 				store.run(
 					"DELETE FROM google_cal_item WHERE collection_id = ? AND uid = ?",
 					payload.collectionId,
@@ -1053,6 +1145,7 @@ export async function runGoogleCalPull(
 			} else if (nextIcs !== existingIcs) {
 				const written = dav.upsertGoogleObject(payload.collectionId, uid, nextIcs, now);
 				if (written) {
+					if (diverged) saveConflict(store, payload.collectionId, uid, now, existingIcs);
 					changed++;
 					if (isOverride)
 						store.run(
@@ -1080,14 +1173,16 @@ export async function runGoogleCalPull(
 			} else if (!isOverride && ev.etag) {
 				store.run(
 					`INSERT INTO google_cal_item (collection_id, uid, google_event_id, google_etag, last_pushed_seq)
-					 VALUES (?, ?, ?, ?, NULL)
+					 VALUES (?, ?, ?, ?, (SELECT seq FROM dav_object WHERE collection_id=? AND uid=?))
 					 ON CONFLICT (collection_id, uid) DO UPDATE SET
 						google_event_id = excluded.google_event_id,
-						google_etag = excluded.google_etag`,
+						google_etag = excluded.google_etag, last_pushed_seq=excluded.last_pushed_seq`,
 					payload.collectionId,
 					uid,
 					ev.id,
 					ev.etag,
+					payload.collectionId,
+					uid,
 				);
 			}
 		}
@@ -1196,20 +1291,31 @@ export function sweepMissing(
 	binding: string,
 	now: number,
 ): number {
-	const batch = store.all<{ uid: string; seq: number | null; last_pushed_seq: number | null }>(
-		"SELECT g.uid,d.seq,g.last_pushed_seq FROM google_cal_item g JOIN google_cal_sync s USING(collection_id) LEFT JOIN dav_object d USING(collection_id,uid) WHERE g.collection_id=? AND s.binding=? AND g.missing=1 LIMIT 100",
+	const batch = store.all<{
+		uid: string;
+		seq: number | null;
+		last_pushed_seq: number | null;
+		mode: GoogleSyncMode;
+	}>(
+		"SELECT g.uid,d.seq,g.last_pushed_seq,s.mode FROM google_cal_item g JOIN google_cal_sync s USING(collection_id) LEFT JOIN dav_object d USING(collection_id,uid) WHERE g.collection_id=? AND s.binding=? AND g.missing=1 LIMIT 100",
 		id,
 		binding,
 	);
 	let count = 0;
 	for (const row of batch) {
 		if (row.seq !== null && row.seq !== row.last_pushed_seq) {
-			store.run(
-				"UPDATE google_cal_item SET missing=0 WHERE collection_id=? AND uid=?",
-				id,
-				row.uid,
-			);
-			continue;
+			if (
+				row.mode === "import-only" ||
+				(row.mode === "two-way" && pendingPush(store, id, binding, row.uid, row.seq))
+			) {
+				store.run(
+					"UPDATE google_cal_item SET missing=0 WHERE collection_id=? AND uid=?",
+					id,
+					row.uid,
+				);
+				continue;
+			}
+			saveConflict(store, id, row.uid, now, dav.getObjectDataByUid(id, row.uid));
 		}
 		if (dav.deleteGoogleObject(id, row.uid)) count++;
 		store.run("DELETE FROM google_cal_item WHERE collection_id=? AND uid=?", id, row.uid);
@@ -1327,14 +1433,7 @@ export async function runGoogleCalPush(
 				return false;
 			const dav = new DavHandler(store, store.accountId, deps.addresses);
 			if (currentObj || (remote && remote.status !== "cancelled"))
-				store.run(
-					"INSERT INTO google_cal_conflict(id,collection_id,uid,at,local_ics) VALUES(?,?,?,?,?)",
-					crypto.randomUUID(),
-					collectionId,
-					uid,
-					now,
-					currentObj?.data ?? null,
-				);
+				saveConflict(store, collectionId, uid, now, currentObj?.data ?? null);
 			if (!remote || remote.status === "cancelled") {
 				const changed = dav.deleteGoogleObject(collectionId, uid);
 				store.run("DELETE FROM google_cal_item WHERE collection_id=? AND uid=?", collectionId, uid);

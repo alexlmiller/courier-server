@@ -11,6 +11,7 @@ import {
 	icalToGoogleEvent,
 	mergeGoogleEventIntoCal,
 	pushExceptions,
+	recoverGooglePush,
 	runGoogleCalPull,
 	runGoogleCalPush,
 } from "../src/dav/google-sync";
@@ -125,6 +126,129 @@ describe("Google Calendar conversion", () => {
 });
 
 describe("Google Calendar paginated import and two-way sync", () => {
+	it.each(["read-only", "two-way"] as const)(
+		"respects %s mirror ownership and recovers displaced edits",
+		async (mode) => {
+			const stub = namedStub(env, `mirror-${crypto.randomUUID()}`);
+			await stub.jmap({ using: [], methodCalls: [] }, { kind: "owner" });
+			await runInDurableObject(stub, async (_instance, state) => {
+				migrate(state.storage);
+				const store = new Store(state.storage, "alex", "owner"),
+					addresses = ["alex@household.test"];
+				const mirror = upsertGoogleSync(store, addresses, {
+					googleCalendarId: "mirror@example.org",
+					calendarSlug: "default",
+					name: "Mirror",
+					mode,
+				});
+				const dav = new DavHandler(store, "alex", addresses);
+				const id = mirror.collectionId;
+				const invitation = [
+					"BEGIN:VCALENDAR",
+					"VERSION:2.0",
+					"METHOD:REQUEST",
+					"BEGIN:VEVENT",
+					"UID:unique",
+					"DTSTAMP:20261201T000000Z",
+					"DTSTART:20270301T100000Z",
+					"DTEND:20270301T110000Z",
+					"SUMMARY:Invitation",
+					"SEQUENCE:2",
+					"ORGANIZER:mailto:org@example.org",
+					"ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:alex@household.test",
+					"END:VEVENT",
+					"END:VCALENDAR",
+				].join("\r\n");
+				const event = {
+					id: "ev1",
+					etag: "e1",
+					iCalUID: "unique",
+					summary: "Remote",
+					organizer: { email: "org@example.org" },
+					attendees: [{ email: addresses[0] }],
+					start: { date: "2026-12-20" },
+					end: { date: "2026-12-21" },
+				};
+				const fetcher: Fetcher = async (url) =>
+					url === GOOGLE_TOKEN_URL
+						? mockTokenResponse()
+						: Response.json({ items: [event], nextSyncToken: "next" });
+				const pull = () =>
+					runGoogleCalPull(
+						{ store, addresses, oauthRaw: OAUTH_RAW, fetcher, tokenCache: { current: null } },
+						{
+							collectionId: id,
+							gen:
+								store.one<{ gen: number }>(
+									"SELECT gen FROM google_cal_sync WHERE collection_id=?",
+									id,
+								)?.gen ?? -1,
+						},
+					);
+				await pull();
+				const row = store.one<{ data: string; name: string }>(
+					"SELECT name,data FROM dav_object WHERE collection_id=?",
+					id,
+				);
+				if (!row) throw new Error("No mirror event");
+				const path = mirror.calendarHref + row.name;
+				const update = dav.applyItip(invitation, "org@example.org", null);
+				if (mode === "read-only") {
+					expect(update.action).toBe("ignore");
+					expect(
+						dav.handle({
+							method: "PUT",
+							headers: { "content-type": "text/calendar" },
+							path,
+							body: row.data,
+						}).status,
+					).toBe(403);
+					for (const target of [path, mirror.calendarHref])
+						expect(
+							dav.handle({ method: "DELETE", headers: {}, path: target, body: "" }).status,
+						).toBe(403);
+					const props = dav.handle({
+						method: "PROPFIND",
+						headers: { depth: "0" },
+						path,
+						body: '<propfind xmlns="DAV:"><prop><current-user-privilege-set/></prop></propfind>',
+					});
+					expect(props.body).toContain("<d:read/>");
+					expect(props.body).not.toContain("<d:write");
+					expect(dav.getObjectDataByUid(id, "unique")).toBe(row.data);
+					// Reproduce a historical edit, including the already-consumed Google etag.
+					store.tx(() => dav.upsertGoogleObject(id, "unique", row.data.replace("Remote", "Local")));
+				} else {
+					expect(update.action).not.toBe("ignore");
+					const job = store.one<{ id: string }>("SELECT id FROM job WHERE kind='google-cal-push'");
+					if (!job) throw new Error("Missing invitation push");
+					event.etag = "e2";
+					await pull();
+					expect(dav.getObjectDataByUid(id, "unique")).toContain("Invitation");
+					store.run("UPDATE job SET state='dead' WHERE id=?", job.id);
+					store.tx(() => recoverGooglePush(store, job.id, Date.now()));
+					expect(
+						store.one(
+							"SELECT 1 FROM google_cal_sync WHERE collection_id=? AND sync_token IS NULL",
+							id,
+						),
+					).toBeTruthy();
+				}
+				await pull();
+				expect(dav.getObjectDataByUid(id, "unique")).toContain("SUMMARY:Remote");
+				expect(
+					store.one<{ local_ics: string }>(
+						"SELECT local_ics FROM google_cal_conflict WHERE collection_id=?",
+						id,
+					)?.local_ics,
+				).toContain(mode === "read-only" ? "Local" : "Invitation");
+				event.etag = "e3";
+				event.summary = "Updated";
+				await pull();
+				expect(dav.getObjectDataByUid(id, "unique")).toContain("SUMMARY:Updated");
+			});
+		},
+	);
 	it("imports paginated history with zero iTIP emails, supports two-way push/pull, and suppresses echoes", async () => {
 		const stub = namedStub(env, `gcal-sync-${crypto.randomUUID()}`);
 		await stub.jmap({ using: [], methodCalls: [] }, { kind: "owner" });

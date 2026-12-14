@@ -156,6 +156,7 @@ type Collection = {
 	/** The CalendarFeed that fills it (src/dav/feed.ts): content is read-only. */
 	feed_id: string | null;
 	feed_alerts: number;
+	mirror_readonly: number;
 };
 type DavObject = {
 	id: string;
@@ -181,7 +182,7 @@ type Target =
 
 const xmlHeaders = { "content-type": 'application/xml; charset="utf-8"' };
 const COLS =
-	"id, kind, slug, display_name, description, color, components, seq, feed_id, feed_alerts";
+	"id, kind, slug, display_name, description, color, components, seq, feed_id, feed_alerts, EXISTS(SELECT 1 FROM google_cal_sync WHERE collection_id=dav_collection.id AND mode='read-only') AS mirror_readonly";
 const OBJ = "id, name, data, seq, updated, component, start_at, end_at, bounds_v";
 
 /**
@@ -304,7 +305,10 @@ export class DavHandler {
 	 */
 	private inviteCalendar(component: string, create: boolean): Collection | undefined {
 		const cals = this.collections("calendar").filter(
-			(c) => !c.feed_id && (c.components ?? DEFAULT_COMPONENTS).split(",").includes(component),
+			(c) =>
+				!c.feed_id &&
+				!c.mirror_readonly &&
+				(c.components ?? DEFAULT_COMPONENTS).split(",").includes(component),
 		);
 		const found = cals.find((c) => c.slug === "default") ?? cals[0];
 		if (found || !create || this.readOnly || this.collection("calendar", "default")) return found;
@@ -440,15 +444,17 @@ export class DavHandler {
 
 	private props(target: Target, obj?: DavObject): Record<string, string | null> {
 		const principalHref = `<d:href>${href(this.principal)}</d:href>`;
-		// A feed's collection and its events: readable, and only the collection's properties
-		// can be written.
-		const feed =
-			(target.type === "collection" || target.type === "object") && !!target.col?.feed_id;
+		// Clients may customize a subscribed calendar, but only the upstream writes its events.
+		const viewOnly =
+			(target.type === "collection" || target.type === "object") &&
+			(target.col?.feed_id || target.col?.mirror_readonly);
 		const common = {
 			[key(NS.DAV, "current-user-principal")]: principalHref,
 			[key(NS.DAV, "owner")]: principalHref,
-			[key(NS.DAV, "current-user-privilege-set")]: (feed
-				? ["read", "write-properties"]
+			[key(NS.DAV, "current-user-privilege-set")]: (viewOnly
+				? target.type === "collection"
+					? ["read", "write-properties"]
+					: ["read"]
 				: ["all", "read", "write", "write-properties", "write-content", "bind", "unbind"]
 			)
 				.map((p) => `<d:privilege><d:${p}/></d:privilege>`)
@@ -540,6 +546,7 @@ export class DavHandler {
 			case "object": {
 				const o = obj as DavObject;
 				return {
+					...common,
 					[key(NS.DAV, "resourcetype")]: "",
 					[key(NS.DAV, "getetag")]: escapeXml(this.etag(o)),
 					[key(NS.DAV, "getcontenttype")]: KINDS[target.kind].contentType,
@@ -835,6 +842,7 @@ export class DavHandler {
 		if (!target.col) return respond(409);
 		const col = target.col;
 		if (col.feed_id) return respond(403, FEED_READ_ONLY);
+		if (col.mirror_readonly) return respond(403, "This Google calendar is view only.");
 		const spec = KINDS[col.kind];
 		if (!OBJECT_NAME.test(target.name) || /^\.{1,2}$/.test(target.name)) return respond(403);
 		if (new TextEncoder().encode(req.body).length > MAX_RESOURCE_BYTES)
@@ -1027,6 +1035,7 @@ export class DavHandler {
 			const o = target.col && this.object(target.col, target.name);
 			if (!o || !target.col) return respond(404);
 			if (target.col.feed_id) return respond(403, FEED_READ_ONLY);
+			if (target.col.mirror_readonly) return respond(403, "This Google calendar is view only.");
 			if (!matchHeaders(req.headers, this.etag(o))) return respond(412);
 			const col = target.col;
 			const uid = this.store.one<{ uid: string }>(
@@ -1045,6 +1054,8 @@ export class DavHandler {
 			const col = target.col;
 			if (!col) return respond(404);
 			if (col.feed_id) return respond(403, "Destroy its CalendarFeed to remove this calendar.");
+			if (col.mirror_readonly)
+				return respond(403, "Unlink this Google calendar before deleting it.");
 			if (!matchHeaders(req.headers, null)) return respond(412);
 			this.store.tx(() => {
 				for (const o of this.objects(col)) {
@@ -1415,7 +1426,7 @@ export class DavHandler {
 	respond(uid: string, status: string): DavResponse {
 		this.ensureDefaults();
 		const found = this.store.one<{ slug: string; name: string; data: string; seq: number }>(
-			"SELECT c.slug, o.name, o.data, o.seq FROM dav_object o JOIN dav_collection c ON c.id = o.collection_id WHERE c.kind = 'calendar' AND c.feed_id IS NULL AND o.uid = ? LIMIT 1",
+			"SELECT c.slug, o.name, o.data, o.seq FROM dav_object o JOIN dav_collection c ON c.id = o.collection_id WHERE c.kind = 'calendar' AND c.feed_id IS NULL AND o.uid = ? AND NOT EXISTS(SELECT 1 FROM google_cal_sync WHERE collection_id=c.id AND mode='read-only') LIMIT 1",
 			uid,
 		);
 		if (!found) return respond(404, "no event with that UID on a calendar that can be written");
@@ -1490,7 +1501,7 @@ export class DavHandler {
 		if (!result) {
 			const found = uid
 				? this.store.one<DavObject & { collection_id: string }>(
-						`SELECT o.${OBJ.split(", ").join(", o.")}, o.collection_id FROM dav_object o JOIN dav_collection c ON c.id = o.collection_id WHERE c.kind = 'calendar' AND c.feed_id IS NULL AND o.uid = ? LIMIT 1`,
+						`SELECT o.${OBJ.split(", ").join(", o.")}, o.collection_id FROM dav_object o JOIN dav_collection c ON c.id = o.collection_id WHERE c.kind = 'calendar' AND c.feed_id IS NULL AND o.uid = ? ORDER BY EXISTS(SELECT 1 FROM google_cal_sync WHERE collection_id=c.id AND mode='read-only') LIMIT 1`,
 						uid,
 					)
 				: undefined;
@@ -1519,6 +1530,8 @@ export class DavHandler {
 							)
 						: this.inviteCalendar(info.component, true);
 					if (!col) result = { action: "ignore", detail: "no calendar" };
+					else if (col.mirror_readonly)
+						result = { action: "ignore", detail: "view-only Google calendar" };
 					else {
 						let name = found?.name ?? objectName(uid);
 						// Another object already has the name (a client chose it): never collide.
@@ -1526,7 +1539,8 @@ export class DavHandler {
 						if (!found) result = { ...r, detail: `${r.detail} in ${col.slug}` };
 						const fields = { ...info, ...exactBounds(data, info) };
 						write = () => {
-							this.saveObject(col, name, info.uid, data, found, fields, now);
+							const seq = this.saveObject(col, name, info.uid, data, found, fields, now);
+							enqueueGooglePush(this.store, col.id, info.uid, seq, false, now);
 							this.keepRevisions(uid, sender, r.applied);
 						};
 					}
