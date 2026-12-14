@@ -24,7 +24,7 @@ Session `capabilities`: `{}`. Account `accountCapabilities`:
 | --- | --- | --- | --- | --- |
 | `id` | `Id` | yes | yes | |
 | `deviceToken` | `String` | no | yes | Required. Hex, 64–200 characters, stored lowercase. One PushDevice per token in any case (`alreadyExists`). Before each alert, tokens stored in uppercase by an older release are lowercased, and of several PushDevices whose tokens match in any case, the oldest stays and the others are destroyed |
-| `bundleId` | `String` | no | yes | Required. Sent as `apns-topic`. Reverse-DNS form, and one of [`server.apnsBundleIds`](settings.md#server-keys) when that list is not empty |
+| `bundleId` | `String` | no | yes | Required. Sent as `apns-topic`. Reverse-DNS form, and for direct delivery one of [`server.apnsBundleIds`](settings.md#server-keys) when that list is not empty |
 | `environment` | `String` | no | yes | `production` (default) or `sandbox` |
 | `route` | `String` | no | no | `direct` or `relay`. Relay requires production and the publisher bundle ID |
 | `publicKey` | `String` | no | no | Recipient ID and key for [encrypted delivery](#encrypted-delivery). Set with `route` |
@@ -54,8 +54,9 @@ UTF-8 `courier-push-v1` as info. `sealed` is AES-256-GCM with the 12-byte nonce 
 and the 16-byte tag appended. Require a live matching account and device ID after opening.
 The notification stays generic if any check fails.
 
-Older personal registrations without either property keep the legacy direct format until
-updated. The relay accepts only the sealed format. It sees the calling server, recipient
+Household servers require an encrypted registration for every mailbox. Open the updated app
+to replace an old registration. The direct bundle list applies only to direct delivery.
+The relay accepts only the sealed format. It sees the calling server, recipient
 identifier, device token, opaque collapse identifier, timing, size and priority. See
 [operator setup](../run.md#notification-delivery).
 

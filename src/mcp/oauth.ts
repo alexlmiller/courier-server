@@ -31,11 +31,12 @@ import {
 	isValidP256RawPublicKey,
 	mintAndAttachDeviceToken,
 	officialAppID,
+	revokeAgentToken,
 	revokeDeviceServiceToken,
 	sealEnrollPayload,
 	selfBuildIDs,
 } from "../access-provision";
-import { accountStub } from "../account/stub";
+import { accountStub, suspensionStub } from "../account/stub";
 import { AUTHORIZE_JS } from "../admin/page";
 import { authenticate, grantActive, unauthorized } from "../auth";
 import { directory, household } from "../household/model";
@@ -424,7 +425,7 @@ authorizeRoutes.post("/enroll", async (c) => {
 			codeChallengeMethod: "S256",
 		},
 		userId: c.env.ACCOUNT_ID,
-		metadata: { clientName, kind: "device" },
+		metadata: { clientName, kind: "device", revokedBefore: props.revokedBefore ?? 0 },
 		scope: [JMAP_SCOPE, OFFLINE],
 		props,
 		revokeExistingGrants: false,
@@ -437,15 +438,7 @@ authorizeRoutes.post("/enroll", async (c) => {
 	let accessClientId: string | undefined;
 	let accessClientSecret: string | undefined;
 	if (canProvisionAccess(c.env)) {
-		const minted = await mintAndAttachDeviceToken(c.env, pending.device);
-		const prevTokenId = await accountStub(c.env).recordDeviceAccessToken(
-			client.clientId,
-			minted.tokenId,
-			minted.clientId,
-			pending.device,
-		);
-		if (household(c.env)) await directory(c.env).associate(minted.clientId, c.env.ACCOUNT_ID);
-		if (prevTokenId) await retireDevice(c.env, prevTokenId);
+		const minted = await attachDeviceToken(c.env, client.clientId, pending.device);
 		accessClientId = minted.clientId;
 		accessClientSecret = minted.clientSecret;
 	}
@@ -580,7 +573,7 @@ authorizeRoutes.post("/authorize", async (c) => {
 		const { redirectTo } = await oauth.completeAuthorization({
 			request: approved.request,
 			userId: c.env.ACCOUNT_ID,
-			metadata: { clientName: props.clientName, kind },
+			metadata: { clientName: props.clientName, kind, revokedBefore: props.revokedBefore ?? 0 },
 			scope,
 			props,
 			// Each device and agent keeps its own grant, even with the same client id.
@@ -622,24 +615,69 @@ authorizeRoutes.post("/grants/access-token", async (c) => {
 			501,
 		);
 	}
-	const minted = await mintAndAttachDeviceToken(c.env, actor.clientName || actor.clientId);
-	const prevTokenId = await accountStub(c.env).recordDeviceAccessToken(
-		actor.clientId,
-		minted.tokenId,
-		minted.clientId,
-		actor.clientName || actor.clientId,
-	);
-	if (household(c.env)) await directory(c.env).associate(minted.clientId, c.env.ACCOUNT_ID);
-	if (prevTokenId) await retireDevice(c.env, prevTokenId);
+	const minted = await attachDeviceToken(c.env, actor.clientId, actor.clientName || actor.clientId);
 	return c.json({ clientId: minted.clientId, clientSecret: minted.clientSecret }, 200, {
 		"cache-control": "no-store",
 	});
 });
 
-// Revoke the local mapping before the best-effort provider cleanup.
-async function retireDevice(env: Env, previous: { tokenId: string; accessClientId: string }) {
+async function attachDeviceToken(env: Env, clientId: string, name: string) {
+	const minted = await mintAndAttachDeviceToken(env, name);
+	let previous: { tokenId: string; accessClientId: string } | null;
+	try {
+		// Verify the login generation before replacing a device's current mapping.
+		if (household(env))
+			await directory(env).associate(
+				minted.clientId,
+				env.ACCOUNT_ID,
+				undefined,
+				env.HOUSEHOLD?.revokedBefore,
+			);
+		previous = await accountStub(env).recordDeviceAccessToken(
+			clientId,
+			minted.tokenId,
+			minted.clientId,
+			name,
+		);
+	} catch (error) {
+		// A suspension may have landed during the mint. Never return that credential.
+		await retireDevice(env, { tokenId: minted.tokenId, accessClientId: minted.clientId });
+		throw error;
+	}
+	if (previous) await retireDevice(env, previous);
+	return minted;
+}
+
+type CleanupStub = ReturnType<typeof suspensionStub>;
+
+async function retireDevice(
+	env: Env,
+	previous: { tokenId: string; accessClientId: string },
+	stub: CleanupStub = accountStub(env),
+) {
 	if (household(env)) await directory(env).forgetDevice(previous.accessClientId, env.ACCOUNT_ID);
-	await revokeDeviceServiceToken(env, previous.tokenId);
+	try {
+		await revokeDeviceServiceToken(env, previous.tokenId);
+		await stub.confirmTokenDeletion(previous.tokenId);
+	} catch {
+		console.warn("Device token cleanup pending", env.ACCOUNT_ID);
+	}
+}
+
+// A failure must not prevent the remaining tokens from being revoked.
+async function retryTokens(env: Env, stub: CleanupStub) {
+	for (const token of await stub.retiredTokens()) {
+		try {
+			if (!token.agent) await retireDevice(env, token, stub);
+			else {
+				if (household(env)) await directory(env).forgetAgent(env.ACCOUNT_ID, token.agent);
+				await revokeAgentToken(env, token.tokenId);
+				await stub.confirmTokenDeletion(token.tokenId);
+			}
+		} catch {
+			console.warn("Access token cleanup pending", env.ACCOUNT_ID);
+		}
+	}
 }
 
 /** Every grant of the account, across all pages. */
@@ -654,24 +692,63 @@ async function allGrants(env: Bindings): Promise<GrantSummary[]> {
 	return out;
 }
 
-/** Ids of every grant the provider holds, for reconcileGrants and activating a restore. */
-export async function liveGrantIds(env: Env): Promise<string[]> {
+// The provider exposes metadata, not the encrypted authorization props.
+// Legacy summaries only have a creation time in seconds. Never delete a
+// newer generation if a member resumes and reconnects during a sweep.
+function stale(g: GrantSummary, cutoff = 0) {
+	if (!cutoff) return false;
+	const generation = (g.metadata as { revokedBefore?: number } | null)?.revokedBefore;
+	return (generation ?? g.createdAt * 1000) < cutoff;
+}
+
+async function providerGrants(env: Env, cutoff?: number, cleanup = false) {
 	const helpers = getOAuthApi(
 		providerOptions(env, { fetch: () => new Response(null, { status: 404 }) }),
 		env,
 	);
-	return (await allGrants({ ...env, OAUTH_PROVIDER: helpers })).map((g) => g.id);
+	const grants = await allGrants({ ...env, OAUTH_PROVIDER: helpers });
+	if (cleanup) {
+		for (const g of grants) {
+			if (g.userId !== env.ACCOUNT_ID || !stale(g, cutoff)) continue;
+			try {
+				await helpers.revokeGrant(g.id, env.ACCOUNT_ID);
+			} catch {
+				console.warn("OAuth grant cleanup pending", env.ACCOUNT_ID);
+			}
+		}
+	}
+	return grants.filter((g) => !stale(g, cutoff)).map((g) => g.id);
+}
+
+/** Restore activation must never revive registrations invalidated by suspension. */
+export async function liveGrantIds(env: Env): Promise<string[]> {
+	const runtime = household(env) ? await directory(env).runtime(env.ACCOUNT_ID) : null;
+	return providerGrants(env, runtime?.revokedBefore);
+}
+
+/** Only security cleanup runs on a suspended account. The watchdog retries it
+ * even if the original suspension request was interrupted. */
+export async function cleanupSuspension(base: Env, id: string) {
+	const runtime = await directory(base).runtime(id);
+	if (runtime.active || runtime.shared || !runtime.revokedBefore) return;
+	const stub = suspensionStub(base, runtime);
+	await stub.suspensionChanged();
+	const env = { ...base, ...runtime.secrets, ACCOUNT_ID: id };
+	await retryTokens(env, stub);
+	await providerGrants(env, runtime.revokedBefore, true);
 }
 
 /** Signed-in devices and connected agents. */
 export async function listGrants(env: Bindings): Promise<GrantInfo[]> {
-	return (await allGrants(env)).map((g) => ({
-		grantId: g.id,
-		clientId: g.clientId,
-		kind: (g.metadata as { kind?: string } | null)?.kind ?? "agent",
-		clientName: (g.metadata as { clientName?: string } | null)?.clientName ?? null,
-		createdAt: new Date(g.createdAt * 1000).toISOString(),
-	}));
+	return (await allGrants(env))
+		.filter((g) => !stale(g, env.HOUSEHOLD?.revokedBefore))
+		.map((g) => ({
+			grantId: g.id,
+			clientId: g.clientId,
+			kind: (g.metadata as { kind?: string } | null)?.kind ?? "agent",
+			clientName: (g.metadata as { clientName?: string } | null)?.clientName ?? null,
+			createdAt: new Date(g.createdAt * 1000).toISOString(),
+		}));
 }
 
 export interface GrantInfo {
@@ -685,12 +762,11 @@ export interface GrantInfo {
 /** Revokes a grant and all its tokens, closes its sockets, and deletes its Cloudflare Access Service Token if any. */
 export async function revokeGrant(env: Bindings, grantId: string): Promise<boolean> {
 	// Only grants that exist: anything else would fill revoked_grant with junk.
-	const grants = await allGrants(env);
+	const grants = (await allGrants(env)).filter((g) => !stale(g, env.HOUSEHOLD?.revokedBefore));
 	const target = grants.find((g) => g.id === grantId);
 	if (!target) return false;
 	// Recorded first, so a socket can't outlive the grant even if the revoke below fails midway.
 	await accountStub(env).revokeGrant(grantId);
-	await env.OAUTH_PROVIDER.revokeGrant(grantId, env.ACCOUNT_ID);
 	// Only delete the device's Access Service Token if no other live grant shares its clientId.
 	const otherGrantForClient = grants.some(
 		(g) => g.id !== grantId && g.clientId === target.clientId,
@@ -699,6 +775,7 @@ export async function revokeGrant(env: Bindings, grantId: string): Promise<boole
 		const tokenId = await accountStub(env).takeDeviceAccessToken(target.clientId);
 		if (tokenId) await retireDevice(env, tokenId);
 	}
+	await env.OAUTH_PROVIDER.revokeGrant(grantId, env.ACCOUNT_ID);
 	return true;
 }
 
@@ -807,5 +884,8 @@ export function oauthProvider(env: Env, app: ExportedHandler<Env>): OAuthProvide
  * sockets and destroys PushDevices of grants the provider revoked on its own.
  */
 export async function reconcileGrants(env: Env): Promise<{ sockets: number; devices: number }> {
-	return accountStub(env).reconcileGrants(await liveGrantIds(env));
+	const account = accountStub(env);
+	await retryTokens(env, account);
+	const runtime = household(env) ? await directory(env).runtime(env.ACCOUNT_ID) : null;
+	return account.reconcileGrants(await providerGrants(env, runtime?.revokedBefore, true));
 }

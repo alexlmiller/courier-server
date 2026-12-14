@@ -5,6 +5,10 @@ import { findObjects } from "../jmap/objects";
 
 export const HOSTED_PROCESSING_KEY = "server.hostedProcessing";
 
+export function hostedProcessingAvailable(env: Env): boolean {
+	return String(env.SEMANTIC_AI_ENABLED) === "true" && !!env.TRIAGE_AI;
+}
+
 export function hostedProcessingAllowed(store: Store): boolean {
 	return findObjects(store, "Setting", "key", HOSTED_PROCESSING_KEY)[0]?.value === true;
 }

@@ -43,8 +43,10 @@ export function householdSession<
 		}
 	}
 	for (const b of h.boxes.slice(1)) {
-		caps[ACTIVITY] = {};
-		caps[CAP_COLLABORATION] = {};
+		if (!h.app) {
+			caps[ACTIVITY] = {};
+			caps[CAP_COLLABORATION] = {};
+		}
 		accounts[b.id] = {
 			name: b.address,
 			isPersonal: false,
@@ -63,8 +65,12 @@ export function householdSession<
 				...(b.role === "read"
 					? {}
 					: { [CAP_OUTBOUND]: { senderAccess: true, sharedDraftKey: true } }),
-				[ACTIVITY]: { draftEdits: b.role !== "read" },
-				[CAP_COLLABORATION]: { memberId: h.principal, canPost: b.role !== "read" },
+				...(!h.app
+					? {
+							[ACTIVITY]: { draftEdits: b.role !== "read" },
+							[CAP_COLLABORATION]: { memberId: h.principal, canPost: b.role !== "read" },
+						}
+					: {}),
 			},
 		};
 	}
@@ -197,6 +203,10 @@ export async function multiRequest(env: Env, input: unknown, actor: Actor) {
 			const target = mine ? env : await sharedEnv(env, b.id);
 			if (!target) {
 				reject("accountNotFound");
+				continue;
+			}
+			if (h.app && (name === "Activity/query" || name.startsWith("Collaboration/"))) {
+				reject("forbidden");
 				continue;
 			}
 			if (name === "Activity/query" && request.using.includes(ACTIVITY) && !mine) {

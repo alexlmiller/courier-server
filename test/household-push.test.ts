@@ -6,7 +6,7 @@ import { accountStub } from "../src/account/stub";
 import { type Action, directory } from "../src/household/model";
 import { mailbox } from "../src/household/runtime";
 import { householdSession, multiRequest } from "../src/household/shared";
-import { type Args, CAP_APNS, CAP_CORE } from "../src/jmap/protocol";
+import { type Args, CAP_APNS, CAP_CORE, CAP_TRACKING, CAP_TRIAGE } from "../src/jmap/protocol";
 import { session } from "../src/jmap/routes";
 import { officialTopic } from "../src/push/envelope";
 import { notifySharedDevices } from "../src/push/shared";
@@ -139,7 +139,7 @@ describe("Shared mailbox alerts", () => {
 			notCreated: { d: { type: "invalidProperties" } },
 		});
 		expect(await call("PushDevice/set", { create: { d: legacy } }, "one", "sam")).toMatchObject({
-			created: { d: { grantId: "one" } },
+			notCreated: { d: { type: "invalidProperties" } },
 		});
 		const id = await register();
 		expect((await call("PushDevice/get")).list).toMatchObject([{ id, eventAlerts: false }]);
@@ -186,4 +186,19 @@ describe("Shared mailbox alerts", () => {
 		expect(await personal.reconcileDevices([], 0)).toBe(1);
 		expect((await notify("code")).requests).toHaveLength(0);
 	});
+});
+
+it("does not offer tracking or unbound contextual sorting in a household", async () => {
+	await reset();
+	const scoped = await mailbox(
+		{ ...env, TRACKING_HMAC_KEY: "unused", SEMANTIC_AI_ENABLED: "true" },
+		"sam",
+	);
+	const advertised = session(scoped, scoped.PUBLIC_ORIGIN);
+	expect(scoped.TRACKING_HMAC_KEY).toBeFalsy();
+	expect(advertised.capabilities).not.toHaveProperty([CAP_TRACKING]);
+	expect(advertised.primaryAccounts).not.toHaveProperty([CAP_TRACKING]);
+	const caps = advertised.accounts.sam!.accountCapabilities;
+	expect(caps).not.toHaveProperty([CAP_TRACKING]);
+	expect(caps[CAP_TRIAGE].contextualImport).toBe(false);
 });

@@ -1,10 +1,12 @@
-import { env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
+import { env, reset, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
+import { rawKey, receiptKey } from "../src/account/blobs";
 import { namedStub } from "../src/account/stub";
 import { journaledTable } from "../src/backup/journal";
 import { acceptMessage } from "../src/ingest/accept";
 import { parseEmail } from "../src/mailcore";
+import { ulid } from "../src/util/ids";
 import { accessHeaders } from "./helpers";
 
 const AUTH = { authorization: "Bearer test-token", "content-type": "application/json" };
@@ -279,6 +281,56 @@ describe("backup and restore drill", () => {
 		}));
 		expect(sends.itip).toEqual(["held"]);
 		expect(sends.queued).toBe(0);
+	});
+
+	it("holds an exact earlier copy of a deleted delivery without dropping the original or other mail", async () => {
+		await reset();
+		const live = namedStub(env, ACCOUNT);
+		const raw = message("redelivery", "Invoice", "Cost 10");
+		const commit = await acceptMessage(env, raw, {
+			mailFrom: "ann@example.com",
+			rcptTo: "alex@household.test",
+			source: "routing",
+			authResults: null,
+			forwardTo: null,
+		});
+		const { emailId } = await live.ingest(commit.receiptId, parseEmail(raw));
+		await jmap([["Email/set", { accountId: ACCOUNT, destroy: [emailId] }, "d"]]);
+		const { epoch } = await live.backup();
+
+		// Simulate objects with no ledger row. A matching receipt hash alone
+		// cannot suppress changed raw mail or a delivery to another address.
+		async function orphan(offset: number, bytes = raw, recipient = commit.rcptTo) {
+			const receivedAt = commit.receivedAt + offset;
+			const id = ulid(receivedAt);
+			await env.BLOBS.put(rawKey(id), bytes);
+			await env.BLOBS.put(
+				receiptKey(id),
+				JSON.stringify({
+					...commit,
+					receiptId: id,
+					receivedAt,
+					rcptTo: recipient,
+					rawKey: rawKey(id),
+				}),
+			);
+			return id;
+		}
+		const held = await orphan(-5000);
+		const different = await orphan(-4000, message("redelivery", "Invoice", "Cost 11"));
+		const other = await orphan(-3000, raw, "other@household.test");
+		const later = await orphan(3000);
+		const drill = namedStub(env, "drill-duplicate");
+		const report = await drill.restore({ self: "drill-duplicate", epoch });
+		expect(report.redriven).toEqual([different, other, later]);
+		expect(await emailIds("drill-duplicate")).toHaveLength(3);
+		expect(await env.BLOBS.head(rawKey(held))).not.toBeNull();
+		expect(await env.BLOBS.head(receiptKey(held))).not.toBeNull();
+		await drill.activate();
+		expect(await drill.ingest(held, parseEmail(raw))).toEqual({ status: "failed", emailId: null });
+		expect(await drill.retryReceipt(held)).toBe(true);
+		expect((await drill.ingest(held, parseEmail(raw))).status).toBe("stored");
+		expect(await emailIds("drill-duplicate")).toHaveLength(4);
 	});
 
 	it("requires Cloudflare Access for admin endpoints, not the account token", async () => {

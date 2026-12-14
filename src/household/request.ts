@@ -90,7 +90,7 @@ export async function selectAccount(req: Request, base: Env): Promise<Env | Resp
 	const key = credential(req);
 	if (client || (key && services.length)) {
 		if (!key) return challenge();
-		const authenticated = await dir.authenticate(key.password, client);
+		const authenticated = await dir.authenticate(key.password, client, key.user);
 		if (
 			!authenticated ||
 			!authenticated.app ||
@@ -98,12 +98,6 @@ export async function selectAccount(req: Request, base: Env): Promise<Env | Resp
 		)
 			return challenge();
 		if (session && authenticated.principal !== session.principal) return denied();
-		if (
-			key.user &&
-			key.user !== authenticated.principal &&
-			key.user !== authenticated.boxes[0]?.address
-		)
-			return challenge();
 		session = authenticated;
 	}
 	if (!session) return denied();

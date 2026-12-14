@@ -13,6 +13,7 @@ import { householdSession, multiRequest, sharedEnv } from "../household/shared";
 import { SEARCH_TEXT_CAP } from "../mailcore";
 import { pushRoutes } from "../push/envelope";
 import { RULES_VERSION } from "../triage/rules";
+import { hostedProcessingAvailable } from "../triage/workers-ai";
 import { readCapped } from "../util/body";
 import type { Actor } from "./audit";
 import { MAX_NOTE_BYTES } from "./notes";
@@ -132,7 +133,7 @@ export function session(env: Env, origin: string) {
 						contextualSplits: true,
 						inboxSplits: true,
 						splitReview: true,
-						contextualImport: String(env.SEMANTIC_AI_ENABLED) === "true",
+						contextualImport: hostedProcessingAvailable(env),
 					},
 					[CAP_SPAM]: { maxRules: MAX_SPAM_RULES },
 					...(env.TRACKING_HMAC_KEY ? { [CAP_TRACKING]: { retentionDays: 180 } } : {}),

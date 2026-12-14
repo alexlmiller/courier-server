@@ -67,6 +67,11 @@ async function client(service: Protocol, managed: boolean) {
 		if (disabled !== service) {
 			expect((await request("GET", `/.well-known/${disabled}`)).status).toBe(401);
 		}
+	await apply({ op: "alias", account: "sam", address: "alias@household.test", sendAs: false });
+	const as = (address: string) =>
+		request("GET", discovery, "", {}, "Basic " + btoa(address + ":" + password));
+	expect((await as("alias@household.test")).status).toBeLessThan(400);
+	expect((await as("somebody@household.test")).status).toBe(401);
 	const session = await d.authenticate(password, true);
 	const id = session?.app?.id;
 	if (!id) throw Error("No app session");

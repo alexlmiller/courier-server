@@ -313,7 +313,8 @@ A [Google account](../google.md) connected on the admin page.
 `googleCalendarId`, `mode`, and optionally `accountId` (a `CalendarAccount`; omitted means secret
 `GOOGLE_CALENDAR_OAUTH`), `calendarSlug`, `name`, `color`, `intervalMinutes` (1 to 1440, default
 5). `update` takes `resync: true` or `fullResync: true`. `destroy` unlinks and keeps the events.
-Agents are refused.
+Agents are refused. Use the ID from Google’s calendar list or `primary` with an explicit
+`accountId`. Each account gets its own default collection for `primary`.
 
 | `mode` | Reads Google | Writes local changes to Google |
 | --- | --- | --- |
@@ -330,7 +331,11 @@ pending writes for the previous link. Existing local events stay in their collec
 replacement listing retires absent synchronized events in batches, preserving local edits.
 Updates use the stored Google ETag and never recreate a missing remote event. Moved occurrences
 are written separately by original start time before the local revision is acknowledged.
+Floating CalDAV times use the linked calendar’s time zone from Google’s last sync. If the
+zone is unknown, the push waits for a retry. Send UTC or an explicit `TZID` to avoid ambiguity.
 A concurrent Google edit wins over a local edit or deletion. Calendar > Calendars lists conflicts.
+If a calendar token is missing after restore, reconnect the same Google account to resume
+pending edits. Relinking a different account does not transfer pending writes.
 Download the local edit as an ICS file before dismissing the record if you need to recover it.
 A rejected deletion restores the Google event. Dismissal removes the recovery record only.
 

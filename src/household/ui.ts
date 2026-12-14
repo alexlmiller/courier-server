@@ -362,6 +362,9 @@ function pageFor(a){
  if(a.op==='suspend')return box(a.account)?.login?'accounts':'shared';
  return {role:'accounts',access:'access',signOut:'access',share:'shared',routing:'routing',sending:'routing',alias:'routing',clients:'clients',apps:'apps',secret:'integrations',activate:'recovery'}[a.op];
 }
+function sendingHelp(){
+ return state.emailBound?'Applies to all mailboxes.':'Cloudflare sending isn’t installed. Only addresses with SMTP set up in My account can send.';
+}
 function describe(a){
  const b=box(a.account);
  switch(a.op){
@@ -389,7 +392,7 @@ function describe(a){
   }
   case 'alias':return [a.remove?'Remove alias':'Set alias',a.address+' → '+b.address+(a.remove?'':a.sendAs?'\nAllow sending from this address.':'\nDelivery only.')];
   case 'routing':return ['Update mail routing','Catch-all · '+(a.catchAll?address(a.catchAll):'None')+'\nPlus tags · '+(a.plus?'On':'Off')];
-  case 'sending':return ['Turn outgoing mail '+(a.enabled?'on':'off'),'This applies to everyone on the server.'];
+  case 'sending':return ['Turn outgoing mail '+(a.enabled?'on':'off'),a.enabled?sendingHelp():'This applies to everyone on the server.'];
   case 'clients':return ['Update client access',state.clientOrigin+'\nAllowed protocols · '+protocolNames(a.protocols)];
   case 'apps':return ['Update app links for everyone','TestFlight · '+(a.links.testFlight||'No invite')+'\nSource · '+(a.links.source||'Courier apps on GitHub')];
   case 'secret':{
@@ -573,7 +576,7 @@ function routing(all){
  const delivery=panel('Incoming mail','Catch-all handles unmatched addresses. Plus tags deliver mail like sam+news to sam.');
  const route=form(delivery,'routing',[['catchAll','Catch-all',[['','None'],...all]],['plus','Accept plus tags','checkbox']],'Review routing');
  route.elements.catchAll.value=state.catchAll||'';route.elements.plus.checked=state.plus;
- row(panel(),'Outgoing mail','Applies to all mailboxes.',actions(pill(state.sending?'On':'Off',state.sending?'green':''),btn(state.sending?'Turn off':'Turn on',()=>plan({op:'sending',enabled:!state.sending}))));
+ row(panel(),'Outgoing mail',sendingHelp(),actions(pill(state.sending?'On':'Off',state.sending?'green':''),btn(state.sending?'Turn off':'Turn on',()=>plan({op:'sending',enabled:!state.sending}))));
 }
 function clients(){
  if(!state.clientOrigin){

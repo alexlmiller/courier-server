@@ -5,6 +5,7 @@
 import { base64 } from "../util/ids";
 
 export interface ApnsConfig {
+	requireEncrypted?: boolean;
 	/** The .p8 key's PKCS#8 body (PEM, with or without the armor lines). */
 	key: string;
 	keyId: string;

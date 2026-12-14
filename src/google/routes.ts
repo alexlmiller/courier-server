@@ -151,8 +151,9 @@ googleRoutes.post("/admin/google/takeout", async (c) => {
 	}
 	if (!raw.length || raw.length > MAX_RAW) return c.text("Check the message size", 413);
 	try {
-		return c.json(await accountStub(c.env).googleMember({ kind: "takeout", raw }));
+		const result = await accountStub(c.env).googleMember({ kind: "takeout", raw });
+		return c.json(result, "status" in result && result.status === "unreadable" ? 422 : 200);
 	} catch {
-		return c.text("Import paused. Check the message and retry.", 422);
+		return c.text("Import paused. Retry with the same file.", 503);
 	}
 });

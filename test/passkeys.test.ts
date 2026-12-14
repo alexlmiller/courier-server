@@ -162,14 +162,44 @@ describe("passkeys", () => {
 			passkeys: { id: string; name: string }[];
 		};
 		expect(state.passkeys.find((p) => p.id === a.id)?.name).toBe("Laptop");
+		const post = (path: string, data: unknown = {}) =>
+			fetch("/admin/api/passkeys" + path, {
+				method: "POST",
+				headers: { ...admin, "content-type": "application/json" },
+				body: JSON.stringify(data),
+			});
+		const second = await authenticator();
+		const options = () =>
+			post("/options").then((r) =>
+				r.json<{ challenge: string; approval: { challenge: string } }>(),
+			);
+		const blocked = await options();
+		expect((await post("", await second.register(blocked.challenge))).status).toBe(400);
+		const extra = await options();
 		expect(
 			(
-				await fetch(`/admin/api/passkeys/${encodeURIComponent(a.id)}`, {
-					method: "DELETE",
-					headers: admin,
+				await post("", {
+					...(await second.register(extra.challenge)),
+					approval: await a.assert(extra.approval.challenge),
 				})
 			).status,
-		).toBe(204);
+		).toBe(201);
+		const remove = (id: string, approval?: unknown) =>
+			fetch("/admin/api/passkeys/" + id, {
+				method: "DELETE",
+				headers: { ...admin, "content-type": "application/json" },
+				body: JSON.stringify({ approval }),
+			});
+		const confirm = async () => {
+			const o = await (await post("/" + a.id + "/delete-options")).json<{ challenge: string }>();
+			return second.assert(o.challenge);
+		};
+		expect((await remove(a.id)).status).toBe(403);
+		expect((await remove(second.id, await confirm())).status).toBe(403);
+		expect(
+			(await remove(a.id, await second.assert((await options()).approval.challenge))).status,
+		).toBe(403);
+		expect((await remove(a.id, await confirm())).status).toBe(204);
 	});
 
 	it("verifies assertions and refuses replays, other sites, missing verification and clones", async () => {

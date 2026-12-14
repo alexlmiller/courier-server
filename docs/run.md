@@ -20,13 +20,13 @@ For **Sign out all agents**, also grant Admin on the individual MCP Access appli
 Save the token there and choose **Check logins → Compare logins**. This checks read access.
 The token’s expiry does not revoke enrolled devices or agent keys. Revoke those separately.
 
-Suspending a member ends their device sessions. They must connect again after you resume them.
 Without a provisioning token, edit the members policy in Cloudflare.
 Avoid concurrent edits. If a write is unconfirmed, compare again before retrying.
 
-**Suspend** stops new Courier requests and delivery, removes app passwords and agent
-grants, and resets admins to members. Sync again to update Access. Existing Access
-sessions and the separate WARP, device and agent policies are outside this sync.
+**Suspend** stops delivery and Courier access, revokes devices, app passwords and agent
+keys, and resets admins to members. Resume requires reconnecting devices. The watchdog
+retries Cloudflare token deletion if the provisioning token is missing or expired.
+Sync again to update the members policy. Existing browser sessions and WARP stay separate.
 
 For inbound mail, [route each personal address, shared address and alias](https://developers.cloudflare.com/email-service/get-started/route-emails/)
 to this Worker. The installer’s optional `--route` covers only the initial address.
@@ -34,6 +34,8 @@ to this Worker. The installer’s optional `--route` covers only the initial add
 ## Webmail
 
 1. In `/admin/`, choose **My account → Security → Sign-ins → Add passkey**.
+   Access controls first enrollment. Require MFA at your identity provider.
+   Use an existing passkey to add another or remove one. Keep a spare.
 2. Choose **Open mail** or visit `/webmail/`. Select **Sign in with a passkey**,
    check the account and choose **Allow with passkey**.
 3. **Compose** a message with the subject `Beta check`. Leave the recipient blank.
@@ -204,8 +206,15 @@ Mail objects contain private data. A deployment operator with infrastructure acc
 
 Restore a mailbox to a new object ID. Leave it quarantined for a drill. For a real recovery,
 pause client writes, check the restore report, then review and approve activation.
-If interrupted, resume in **Recovery** or cancel with a passkey. A committed activation finishes on the new mailbox. Reconnect Google and reconcile held sends
-against the destination before releasing any. Never retry an unknown send automatically.
+If interrupted, resume in **Recovery** or cancel with a passkey. A committed activation finishes on the new mailbox.
+Reconnect Google and re-enter SMTP passwords. Check device tokens in Cloudflare Access
+when revoking a restored device. Its provider token ID isn't in the mailbox backup.
+Reconcile held sends against the destination before releasing any. Never retry an
+unknown send automatically.
+
+Restore holds an unmatched earlier receipt that exactly matches a later deleted
+delivery. **Server health → Repair delivery** can recover it. Retrying that batch
+can bring back deleted mail.
 
 The directory snapshot excludes device passwords, service identities and agent permissions.
 [Verify and export the snapshot](upgrade.md#verify-a-directory-backup) before relying on it. Reissue credentials after rebuilding. Full tenant loss still requires manual reconstruction. Keep the original tenant until you've

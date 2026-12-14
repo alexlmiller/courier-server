@@ -3,6 +3,7 @@
 // rules"): the management layer shared by JMAP (`CalendarSyncRule/*`, `CalendarAccount/*`) and the
 // admin page.
 import type { Store } from "../account/store";
+import { providerCalendarId } from "../dav/google-sync";
 import { DavHandler } from "../dav/handler";
 import {
 	type Planned,
@@ -68,7 +69,9 @@ export function listSyncCalendars(store: Store): SyncCalendar[] {
 			color: r.color,
 			kind: r.feed_id ? "feed" : r.google_calendar_id ? "google" : "server",
 			accountId: r.account_id,
-			googleCalendarId: r.google_calendar_id,
+			googleCalendarId: r.google_calendar_id
+				? providerCalendarId(r.google_calendar_id, r.account_id)
+				: null,
 			mode: r.mode,
 			writable: !r.feed_id && r.mode !== "read-only",
 			lastSyncAt: iso(r.last_success_at),

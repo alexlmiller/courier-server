@@ -206,6 +206,10 @@ async function cfApi<T>(
 		result?: T;
 		errors?: { code?: number; message?: string }[];
 	} | null;
+	// A replay after a lost DELETE response can encounter an already-removed token.
+	// A proxy error page or any other provider error leaves the deletion pending.
+	if (init.method === "DELETE" && res.status === 404 && body?.success === false)
+		return undefined as T;
 	if (!res.ok || !body?.success) {
 		const msg = body?.errors?.[0]?.message ?? `HTTP ${res.status}`;
 		throw new Error(`Cloudflare Access API ${path}: ${msg}`);
@@ -350,7 +354,11 @@ async function updatePolicy(
 	const next = mutateInclude(current);
 	// Cloudflare Access requires at least one include rule on a policy; if removing the last rule,
 	// skip the policy PUT because deleting the Service Token itself immediately revokes it.
-	if (next.length === 0) return;
+	if (
+		next.length === 0 ||
+		(next.length === current.length && next.every((r, i) => r === current[i]))
+	)
+		return;
 	await cfApi(
 		env,
 		`/accounts/${accountId}/access/policies/${policyId}`,
@@ -375,33 +383,18 @@ export async function revokeDeviceServiceToken(
 	tokenId: string,
 	fetchFn: FetchLike = fetch,
 ): Promise<void> {
-	if (!tokenId || !canProvisionAccess(env)) return;
+	if (!canProvisionAccess(env)) throw new Error("Access device provisioning is not configured");
 	await detachAndDelete(env, String(env.CF_ACCESS_DEVICE_POLICY_ID ?? "").trim(), tokenId, fetchFn);
 }
 
-/**
- * Removes an agent key's Service Token from the agent policy and deletes it. Unlike a device's,
- * a failed delete throws: the admin page shows it, and the Worker refuses the key regardless.
- */
+/** Removes the Service Token owned by an agent key. */
 export async function revokeAgentToken(
 	env: ProvisionEnv,
 	tokenId: string,
 	fetchFn: FetchLike = fetch,
 ): Promise<void> {
-	if (!tokenId || !canProvisionAgentKeys(env)) return;
-	const accountId = String(env.CF_ACCOUNT_ID ?? "").trim();
-	await updatePolicy(
-		env,
-		String(env.CF_ACCESS_AGENT_POLICY_ID ?? "").trim(),
-		(include) => include.filter((r) => r.service_token?.token_id !== tokenId),
-		fetchFn,
-	).catch((e) => console.warn("access policy cleanup failed:", (e as Error).message));
-	await cfApi(
-		env,
-		`/accounts/${accountId}/access/service_tokens/${tokenId}`,
-		{ method: "DELETE" },
-		fetchFn,
-	);
+	if (!canProvisionAgentKeys(env)) throw new Error("Access agent provisioning is not configured");
+	await detachAndDelete(env, String(env.CF_ACCESS_AGENT_POLICY_ID ?? "").trim(), tokenId, fetchFn);
 }
 
 /**
@@ -431,6 +424,7 @@ async function detachAndDelete(
 	tokenId: string,
 	fetchFn: FetchLike,
 ): Promise<void> {
+	if (!/^[a-z0-9_-]+$/i.test(tokenId)) throw new Error("Invalid service token ID");
 	const accountId = String(env.CF_ACCOUNT_ID ?? "").trim();
 	await updatePolicy(
 		env,
@@ -443,5 +437,5 @@ async function detachAndDelete(
 		`/accounts/${accountId}/access/service_tokens/${tokenId}`,
 		{ method: "DELETE" },
 		fetchFn,
-	).catch((e) => console.warn("access service token delete failed:", (e as Error).message));
+	);
 }

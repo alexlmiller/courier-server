@@ -616,3 +616,24 @@ it("explains rule-based sorting only when contextual AI is off", () => {
 	expect(render(false)).toContain("Use Match to add a rule");
 	expect(render(true)).not.toContain("Contextual AI is off");
 });
+
+it("binds a browser settings approval to one mailbox change", async () => {
+	await reset();
+	const get = await browser();
+	const key = await authenticator();
+	const registration = await (await get("api/passkeys/options", {})).json<{ challenge: string }>();
+	expect((await get("api/passkeys", await key.register(registration.challenge))).status).toBe(201);
+	const set = (name: string, approval?: unknown) =>
+		get("api/jmap", {
+			methodCalls: [["Setting/set", { create: { new: { key: name, value: [] } } }, "0"]],
+			approval,
+		});
+	const options = await set("server.routingRules");
+	expect(options.status).toBe(202);
+	const { approval } = await options.json<{ approval: { challenge: string } }>();
+	expect((await set("server.smtpRoutes", await key.assert(approval.challenge))).status).toBe(403);
+	const next = await (await set("server.routingRules")).json<{ approval: { challenge: string } }>();
+	const signed = await key.assert(next.approval.challenge);
+	expect((await set("server.routingRules", signed)).status).toBe(200);
+	expect((await set("server.routingRules", signed)).status).toBe(403);
+});

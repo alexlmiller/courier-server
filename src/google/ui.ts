@@ -47,7 +47,7 @@ export const CONTENT = `
 <output id="progress"></output>
 <details><summary>How to get the file</summary>
 <p>Export Mail from <a href="https://takeout.google.com/" target="_blank" rel="noopener noreferrer">Google Takeout</a>. Extract the archive and choose the <code>.mbox</code> file here.</p>
-<p>Courier skips exact duplicates and messages over 12 MiB. Select the same file to resume.</p></details></section>
+<p>Courier skips exact duplicates, unreadable messages and messages over 12 MiB. Select the same file to resume.</p></details></section>
 <dialog id="purge" class="panel" aria-labelledby="purge-title" aria-describedby="purge-info">
 <h2 id="purge-title">Purge imported mail?</h2>
 <p id="purge-info">Permanently remove unchanged copies imported only from this source and forget its import history. This runs in the background. Gmail and existing backups stay as they are.</p>
@@ -109,13 +109,13 @@ async function* messages(file){
    const c=chunk[i];
    if(c!==10){if(header.length<512)header+=String.fromCharCode(c);continue;}
    if(header.length<512&&envelope.test(header)){
-    if(start!==null&&line>start)yield file.slice(start,line);
+    if(start!==null)yield file.slice(start,line);
     start=pos+i+1;
    }else if(start===null&&header.trim())throw Error("Expected an extracted, uncompressed Google Takeout MBOX file.");
    line=pos+i+1;header="";
   }
  }
- if(start===null||start===file.size)throw Error("No complete messages found.");
+ if(start===null)throw Error("No complete messages found.");
  yield file.slice(start);
 }
 `;
@@ -129,7 +129,8 @@ const error=e=>{
  el("error").focus();
 };
 const gerror=new URLSearchParams(location.search).get("gerror");
-if(gerror)error(Error("Could not connect ("+gerror+"). Restart the connection and approve the requested permissions."));
+if(gerror==="identity")error(Error("Couldn’t verify the Google account. Reconnect and allow access to your email address."));
+else if(gerror)error(Error("Could not connect ("+gerror+"). Restart the connection and approve the requested permissions."));
 function append(node,type,text,cls){
  const elem=document.createElement(type);
  elem.textContent=text;
@@ -139,7 +140,13 @@ function append(node,type,text,cls){
 }
 async function api(path,body){
  const res=await fetch(path,body?{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)}:{});
- if(!res.ok||!(res.headers.get("content-type")||"").includes("application/json")){
+ const json=(res.headers.get("content-type")||"").includes("application/json");
+ if(path==="takeout"&&res.status===422&&json){
+  const result=await res.json();
+  if(result.status==="unreadable")return result;
+ }
+ if(!res.ok||!json){
+  if(path==="takeout"&&res.status>=500)throw Error("Import interrupted. Retry with the same file.");
   if(path==="purge/options"&&res.status===409)throw Error("Register a passkey under Security first.");
   throw Error("Request failed ("+res.status+"). Refresh and check your sign-in.");
  }
@@ -295,24 +302,31 @@ el("start").onclick=async()=>{
  el("start").disabled=el("file").disabled=true;
  el("stop").disabled=el("stop").hidden=false;
  const meter=el("meter");meter.max=file.size||1;meter.value=0;meter.hidden=false;
- let done=0,duplicate=0,large=0;
- const show=phase=>{el("progress").textContent=phase+" · "+done+" processed · "+duplicate+" already imported · "+large+" oversized";};
+ let done=0,duplicate=0,large=0,unreadable=0;
+ const skipped=[];
+ const skip=()=>{unreadable++;if(skipped.length<10)skipped.push(done+1);};
+ const show=phase=>{
+  const details=unreadable?" · "+unreadable+" unreadable (message "+skipped.join(", ")+(unreadable>skipped.length?", …":"")+")":"";
+  el("progress").textContent=phase+" · "+done+" processed · "+duplicate+" already imported · "+large+" oversized"+details;
+ };
  try{
   show("Reading");
   for await(const msg of messages(file)){
    if(stop)break;
-   if(msg.size>12*1024*1024)large++;
+   if(!msg.size)skip();
+   else if(msg.size>12*1024*1024)large++;
    else{
     const raw=new Uint8Array(await msg.arrayBuffer());
     let b="";
     for(let p=0;p<raw.length;p+=16384)b+=String.fromCharCode(...raw.subarray(p,p+16384));
     const result=await api("takeout",{message:btoa(b)});
-    if(result.duplicate)duplicate++;
+    if(result.status==="unreadable")skip();
+    else if(result.duplicate)duplicate++;
    }
    done++;meter.value+=msg.size;show("Importing");
   }
   if(!stop)meter.value=meter.max;
-  show(stop?"Paused":"Complete");
+  show(stop?"Paused":unreadable||large?"Complete with skips":"Complete");
  }catch(e){show("Stopped at message "+(done+1));error(e);}
  finally{el("start").disabled=false;el("stop").hidden=true;el("file").disabled=false;refresh().catch(error);}
 };

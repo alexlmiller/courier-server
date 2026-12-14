@@ -2,6 +2,7 @@
 import { env, runInDurableObject } from "cloudflare:test";
 import { exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
+import { readBlob } from "../src/account/blobs";
 import { migrate } from "../src/account/migrations";
 import { Store } from "../src/account/store";
 import { namedStub } from "../src/account/stub";
@@ -193,6 +194,28 @@ describe("Member Google connections", () => {
 			expect(db.one("SELECT 1 FROM email_keyword WHERE keyword='$draft'")).toBeTruthy();
 			expect(db.one("SELECT count(*) AS n FROM email")?.n).toBe(2);
 			expect(db.one("SELECT 1 FROM outbox")).toBeUndefined();
+		}));
+
+	it("unescapes only mboxrd body lines and resumes by the original archive digest", () =>
+		mailbox(async (db) => {
+			const encoder = new TextEncoder();
+			const bytes = (body: string) =>
+				new Uint8Array([
+					...encoder.encode(raw("archive").replace("Body\r\n", "") + body),
+					0xff,
+					0x00,
+					0x80,
+					0x0a,
+				]);
+			const archived = bytes(">From Pal\r\n>>From Alice\n>Fromage\n >From Bob\n");
+			const expected = bytes("From Pal\r\n>From Alice\n>Fromage\n >From Bob\n");
+			const result = await takeout(db, env.BLOBS, archived);
+			expect(result.status).toBe("imported");
+			const blob = db.one<{ blob_id: string }>("SELECT blob_id FROM email");
+			expect(await readBlob(env.BLOBS, blob?.blob_id ?? "")).toEqual(expected);
+			const resumed = await takeout(db, env.BLOBS, archived);
+			expect(resumed).toMatchObject({ remoteId: result.remoteId, duplicate: true });
+			expect(db.one("SELECT count(*) AS n FROM email")?.n).toBe(1);
 		}));
 
 	it("resumes pages, retains local edits and removals, recovers expired history, and fences old jobs", () =>
@@ -414,11 +437,21 @@ describe("Member Google connections", () => {
 			expect(db.one("SELECT 1 FROM gmail_source WHERE id=?", purge.id)).toBeUndefined();
 		});
 		expect((await post("takeout", { message: btoa(raw("route")) })).status).toBe(200);
+		for (const duplicate of [false, true]) {
+			const bad = await post("takeout", { message: btoa("headerless") });
+			expect(bad.status).toBe(422);
+			expect(await bad.json()).toMatchObject({ status: "unreadable", duplicate });
+		}
+		expect((await post("takeout", { message: btoa(raw("next")) })).status).toBe(200);
 		const status = await get("status");
 		expect(status.headers.get("cache-control")).toBe("no-store");
 		expect(await status.json()).toMatchObject({
 			redirectUri: `${path}callback`,
-			counts: [{ source: "takeout", count: 1 }],
+			counts: expect.arrayContaining([
+				expect.objectContaining({ source: "takeout", status: "imported", count: 2 }),
+				expect.objectContaining({ source: "takeout", status: "unreadable", count: 1 }),
+			]),
+			exceptions: [{ source: "takeout", status: "unreadable", emailId: null }],
 		});
 	});
 	it("keeps the cursor on quota errors and requests reconnection after restore", () =>

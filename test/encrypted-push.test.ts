@@ -49,6 +49,7 @@ describe("encrypted notifications", () => {
 			["decrypt"],
 		);
 		const data = bytes(value.sealed);
+		expect((data.length - 28) % 256).toBe(0);
 		const plain = await crypto.subtle.decrypt(
 			{ name: "AES-GCM", iv: data.slice(0, 12) },
 			aes,

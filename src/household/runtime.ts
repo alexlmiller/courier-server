@@ -51,6 +51,8 @@ export async function scope(base: Env, r: Runtime): Promise<Env> {
 		ALLOWED_SENDERS: r.senders.join(","),
 		BLOBS: bucketFor(base.BLOBS, r.id),
 		JMAP_TOKEN: "",
+		// The public household worker has no mailbox-aware tracking endpoint.
+		TRACKING_HMAC_KEY: "",
 		ALLOWED_ACCOUNT: r.id,
 		MAIL_SMTP_KEY: smtp!,
 		// A legacy single-user refresh token must never be inherited by another mailbox.

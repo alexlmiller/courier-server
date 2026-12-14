@@ -7,10 +7,10 @@ import {
 	revokeMcpSessions,
 	selfBuildIDs,
 } from "../access-provision";
-import { accountStub, namedStub, notifySuspension } from "../account/stub";
+import { accountStub, namedStub, suspensionStub } from "../account/stub";
 import { googleSetup } from "../admin/google";
 import { CAP_CORE, CAP_SETTINGS } from "../jmap/protocol";
-import { liveGrantIds } from "../mcp/oauth";
+import { cleanupSuspension, liveGrantIds } from "../mcp/oauth";
 import type { AssertionInput } from "../passkeys";
 import { accessMatches, accessPreview, accessSetup, applyAccess } from "./access-members";
 import {
@@ -341,7 +341,12 @@ for (const scope of ["account", "server"] as const) {
 			);
 			if (changes.suspended) {
 				try {
-					await notifySuspension(env, changes.suspended);
+					await suspensionStub(env, changes.suspended).suspensionChanged();
+					c.executionCtx.waitUntil(
+						cleanupSuspension(env.BASE_ENV!, changes.suspended.id).catch(() =>
+							console.warn("Suspension cleanup pending", changes.suspended?.id),
+						),
+					);
 				} catch {
 					return c.text(
 						"Account suspended. Could not confirm device disconnection. Refresh and check the mailbox.",

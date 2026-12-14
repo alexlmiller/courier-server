@@ -91,11 +91,14 @@ export async function seal(publicKey: string, message: Record<string, unknown>) 
 		["encrypt"],
 	);
 	const iv = crypto.getRandomValues(new Uint8Array(12));
-	const encrypted = await crypto.subtle.encrypt(
-		{ name: "AES-GCM", iv },
-		key,
-		utf8.encode(JSON.stringify(message)),
+	// Trailing JSON whitespace keeps the existing wire format. Leave room for the envelope.
+	const json = utf8.encode(JSON.stringify(message));
+	const padded = new Uint8Array(
+		Math.max(json.length, Math.min(2560, Math.ceil(json.length / 256) * 256)),
 	);
+	padded.set(json);
+	padded.fill(32, json.length);
+	const encrypted = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, padded);
 	const bytes = new Uint8Array(iv.length + encrypted.byteLength);
 	bytes.set(iv);
 	bytes.set(new Uint8Array(encrypted), iv.length);
@@ -111,8 +114,8 @@ export async function deliver(
 	message: Record<string, unknown>,
 	opts: { collapseId: string; fetcher?: typeof fetch },
 ): Promise<ApnsResult> {
-	// A registration made by an old direct client retains its existing protocol until it upgrades.
-	if (!target.publicKey && !target.route) {
+	// Only legacy single-mailbox deployments support a plaintext registration.
+	if (!cfg.requireEncrypted && !target.publicKey && !target.route) {
 		if (!cfg.key) throw Error("Direct delivery disabled");
 		return sendApns(cfg, target, message, opts);
 	}

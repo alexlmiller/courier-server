@@ -163,10 +163,38 @@ describe("Cloudflare Access service-token provisioning, rotation, and cleanup", 
 		expect(taken).toEqual({ tokenId: "tok-new-2", accessClientId: "new-cid-2.access" });
 		expect(await stub.takeDeviceAccessToken("oauth-client-1")).toBeNull();
 
+		expect(await stub.retiredTokens()).toEqual([prev2, taken]);
 		await revokeDeviceServiceToken(provEnv, "tok-new-1", mockFetch);
+		await stub.confirmTokenDeletion("tok-new-1");
+		expect(await stub.retiredTokens()).toEqual([taken]);
 		expect(policyInclude.map((r) => r.service_token?.token_id)).not.toContain("tok-new-1");
 		expect(deletedIds).toContain("tok-new-1");
 	});
+});
+
+it("retries an uncertain delete and accepts a provider-confirmed missing token", async () => {
+	const config = {
+		CF_ACCOUNT_ID: "acct",
+		CF_ACCESS_DEVICE_POLICY_ID: "devices",
+		CF_ACCESS_PROVISION_TOKEN: "test",
+	};
+	const mock =
+		(reply: Response): typeof fetch =>
+		async (_, init) =>
+			init?.method === "GET" ? Response.json({ success: true, result: { include: [] } }) : reply;
+	await expect(
+		revokeDeviceServiceToken(config, "token", mock(new Response(null, { status: 404 }))),
+	).rejects.toThrow();
+	await expect(
+		revokeDeviceServiceToken(
+			config,
+			"token",
+			mock(Response.json({ success: false }, { status: 404 })),
+		),
+	).resolves.toBeUndefined();
+	await expect(
+		revokeDeviceServiceToken(config, "../bad-token", mock(new Response())),
+	).rejects.toThrow("Invalid service token ID");
 });
 
 describe("Human Access JWT enforcement for /enroll and Managed OAuth for /mcp", () => {

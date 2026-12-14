@@ -12,8 +12,10 @@ function householdStub(env: Env, id: string, name: string) {
 	return env.ACCOUNT.getByName(env.INSTANCE_ID + ":" + id + ":" + name);
 }
 
-export function notifySuspension(env: Env, account: { id: string; object: string }) {
-	return householdStub(env, account.id, account.object).suspensionChanged();
+// A suspended writer only needs to close sessions and retire provider IDs.
+export function suspensionStub(env: Env, account: { id: string; object: string }) {
+	const stub = householdStub(env, account.id, account.object);
+	return stub as Pick<typeof stub, "suspensionChanged" | "retiredTokens" | "confirmTokenDeletion">;
 }
 
 // A socket can only exist on an already configured mailbox. Waking an offline

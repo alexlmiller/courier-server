@@ -17,7 +17,12 @@ const MAX_FIELD_CHARS = 21_848;
 const MAX_CREDENTIAL_ID_BYTES = 1023;
 
 /** `authorize` approves a consent request; `agent-key` approves creating one agent key. */
-export type ChallengePurpose = "register" | "authorize" | "agent-key";
+export type ChallengePurpose =
+	| "register"
+	| "authorize"
+	| "agent-key"
+	| "passkey-change"
+	| "mail-settings";
 
 /** The relying party: `id` is PUBLIC_ORIGIN's host, `origin` is PUBLIC_ORIGIN. */
 export interface RelyingParty {
@@ -235,6 +240,7 @@ export async function registerPasskey(
 	store: Store,
 	rp: RelyingParty,
 	input: RegistrationInput,
+	approvedBy?: string,
 ): Promise<PasskeyInfo> {
 	const name =
 		String(input.name ?? "")
@@ -258,6 +264,9 @@ export async function registerPasskey(
 	const now = Date.now();
 	return store.tx(() => {
 		const n = store.one<{ n: number }>("SELECT COUNT(*) AS n FROM passkey")?.n ?? 0;
+		// A pending first registration must not become a second one during WebCrypto awaits.
+		if (approvedBy ? !store.one("SELECT 1 AS x FROM passkey WHERE id = ?", approvedBy) : n > 0)
+			throw new PasskeyError("Confirm with an existing passkey first");
 		if (n >= MAX_PASSKEYS) throw new PasskeyError(`at most ${MAX_PASSKEYS} passkeys`);
 		if (store.one("SELECT 1 AS x FROM passkey WHERE id = ?", input.id))
 			throw new PasskeyError("passkey already registered");
@@ -283,7 +292,7 @@ export async function verifyPasskey(
 	rp: RelyingParty,
 	input: AssertionInput,
 	consent: string,
-	purpose: "authorize" | "agent-key" = "authorize",
+	purpose: "authorize" | "agent-key" | "passkey-change" | "mail-settings" = "authorize",
 ): Promise<string> {
 	if (typeof input.id !== "string" || input.id.length > 1366)
 		throw new PasskeyError("bad credential id");

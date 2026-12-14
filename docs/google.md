@@ -118,7 +118,8 @@ check. Repeat with a second member before moving the household.
   [label headers](https://support.google.com/mail/answer/10016932?hl=en). Only English system labels map to Gmail folders and flags.
   Use the Gmail connection for other languages. The browser reads the file incrementally and uploads one message at a time.
   Keep the tab open. Select the same file to resume. Inspect the reported
-  message if the import stops. The reader expects dated `From ` envelope lines.
+  message numbers for unreadable entries. A server error stops the import.
+  The reader expects dated `From ` envelope lines.
   Both paths skip messages over 12 MiB raw. Compare the local counts with
   Google before relying on a migration. Takeout skips are reported in the tab.
   The exception list shows at most 100 records. The counts include all records.

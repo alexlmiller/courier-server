@@ -217,8 +217,34 @@ adminRoutes.get("/admin/api/google/accounts/:id/calendars", async (c) => {
 	}
 });
 
+// The split editor auto-saves. Exempt only its explicit, state-checked writes, never a
+// result reference or another setting hidden in the same batch.
+async function splitEdit(env: Env, calls: [string, Record<string, unknown>, string][]) {
+	const call = calls[0];
+	if (calls.length !== 1 || call?.[0] !== "Setting/set") return false;
+	const args = call[1];
+	if (
+		Object.keys(args).some(
+			(k) => !["accountId", "ifInState", "create", "update", "destroy"].includes(k),
+		)
+	)
+		return false;
+	const current = await accountStub(env).mailSettings();
+	if (current.state !== args.ifInState) return false;
+	const id = current.items.find((item) => item.key === "server.splits")?.id;
+	if (args.create && !args.update && !args.destroy && typeof args.create === "object")
+		return Object.values(args.create).every((item) => item?.key === "server.splits");
+	if (!id || args.create) return false;
+	if (args.update && !args.destroy && typeof args.update === "object")
+		return Object.keys(args.update).every((key) => key === id);
+	return !args.update && Array.isArray(args.destroy) && args.destroy.every((key) => key === id);
+}
+
 adminRoutes.post("/admin/api/jmap", async (c) => {
-	const body = (await c.req.json().catch(() => null)) as { methodCalls?: unknown } | null;
+	const body = (await c.req.json().catch(() => null)) as {
+		methodCalls?: unknown;
+		approval?: AssertionInput;
+	} | null;
 	const calls = body?.methodCalls;
 	if (!Array.isArray(calls) || calls.length === 0 || calls.length > 8)
 		return c.text("methodCalls is required", 400, SECURITY);
@@ -229,7 +255,26 @@ adminRoutes.post("/admin/api/jmap", async (c) => {
 		const args = call[1] && typeof call[1] === "object" ? (call[1] as Record<string, unknown>) : {};
 		methodCalls.push([call[0], { ...args, accountId: c.env.ACCOUNT_ID }, String(call[2] ?? "0")]);
 	}
-	const res = await accountStub(c.env).jmap(
+	const stub = accountStub(c.env);
+	if (
+		household(c.env) &&
+		methodCalls.some(([method]) => method === "Setting/set") &&
+		!(await splitEdit(c.env, methodCalls))
+	) {
+		const consent = JSON.stringify(methodCalls);
+		if (!body?.approval) {
+			const options = await stub.passkeyChallenge("mail-settings", consent);
+			if (!options.ids.length) return c.text("Add a passkey under Security first.", 409, SECURITY);
+			return c.json(
+				{ approval: { ...options, rpId: new URL(c.env.PUBLIC_ORIGIN).hostname } },
+				202,
+				SECURITY,
+			);
+		}
+		const checked = await stub.passkeyVerify(body.approval, consent, "mail-settings");
+		if ("error" in checked) return c.text("Confirm this settings change again.", 403, SECURITY);
+	}
+	const res = await stub.jmap(
 		{ using: [CAP_CORE, CAP_CALENDAR, CAP_SETTINGS, CAP_TRIAGE], methodCalls },
 		{ kind: "owner" },
 	);
@@ -377,9 +422,24 @@ adminRoutes.post("/admin/api/agents", async (c) => {
 	} catch (e) {
 		return c.text((e as Error).message, 502, SECURITY);
 	}
-	const id = await stub.agentKeyCreate(name, minted.tokenId, minted.clientId);
-	if (household(c.env))
-		await directory(c.env).associate(minted.clientId, c.env.ACCOUNT_ID, "key:" + id);
+	let id: string | undefined;
+	try {
+		id = await stub.agentKeyCreate(name, minted.tokenId, minted.clientId);
+		if (household(c.env))
+			await directory(c.env).associate(
+				minted.clientId,
+				c.env.ACCOUNT_ID,
+				"key:" + id,
+				c.env.HOUSEHOLD?.revokedBefore,
+			);
+	} catch {
+		// A stale approval must never reveal a newly minted credential.
+		if (id) await stub.agentKeyRevoke(id).catch(() => {});
+		await revokeAgentToken(c.env, minted.tokenId).catch(() =>
+			console.warn("Unconfirmed agent token cleanup", c.env.ACCOUNT_ID),
+		);
+		return c.text("Could not connect this agent. Refresh and check the account.", 502, SECURITY);
+	}
 	return c.json(
 		{ id, name, clientId: minted.clientId, clientSecret: minted.clientSecret },
 		201,
@@ -395,9 +455,10 @@ adminRoutes.delete("/admin/api/agents/:id", async (c) => {
 		await directory(c.env).forgetAgent(c.env.ACCOUNT_ID, "key:" + c.req.param("id"));
 	try {
 		await revokeAgentToken(c.env, tokenId);
-	} catch (e) {
+		await accountStub(c.env).confirmTokenDeletion(tokenId);
+	} catch {
 		return c.text(
-			`Key refused here, but Cloudflare kept it: ${(e as Error).message}`,
+			"Key revoked. Cloudflare cleanup is pending. Check the Access provisioning token.",
 			502,
 			SECURITY,
 		);
@@ -419,7 +480,8 @@ adminRoutes.post("/admin/api/agents/sign-out", async (c) => {
 
 /** Options for navigator.credentials.create(). */
 adminRoutes.post("/admin/api/passkeys/options", async (c) => {
-	const { challenge, ids } = await accountStub(c.env).passkeyChallenge("register");
+	const stub = accountStub(c.env);
+	const { challenge, ids } = await stub.passkeyChallenge("register");
 	const origin = new URL(c.env.PUBLIC_ORIGIN);
 	return c.json(
 		{
@@ -427,6 +489,14 @@ adminRoutes.post("/admin/api/passkeys/options", async (c) => {
 			rp: { id: origin.hostname, name: origin.hostname },
 			user: { id: c.env.ACCOUNT_ID, name: c.env.HOUSEHOLD?.boxes[0]?.address ?? c.env.ACCOUNT_ID },
 			exclude: ids,
+			...(ids.length
+				? {
+						approval: {
+							...(await stub.passkeyChallenge("passkey-change", "add")),
+							rpId: origin.hostname,
+						},
+					}
+				: {}),
 		},
 		200,
 		SECURITY,
@@ -434,22 +504,39 @@ adminRoutes.post("/admin/api/passkeys/options", async (c) => {
 });
 
 adminRoutes.post("/admin/api/passkeys", async (c) => {
-	let input: RegistrationInput;
+	let input: RegistrationInput & { approval?: AssertionInput };
 	try {
-		input = (await c.req.json()) as RegistrationInput;
+		input = await c.req.json();
 	} catch {
 		return c.text("bad JSON", 400);
 	}
 	try {
-		return c.json(await accountStub(c.env).passkeyRegister(input), 201, SECURITY);
+		return c.json(await accountStub(c.env).passkeyRegister(input, input.approval), 201, SECURITY);
 	} catch (e) {
 		return c.text(`Passkey not added: ${(e as Error).message}`, 400);
 	}
 });
 
-adminRoutes.delete("/admin/api/passkeys/:id", async (c) =>
-	c.body(null, (await accountStub(c.env).passkeyDelete(c.req.param("id"))) ? 204 : 404),
-);
+adminRoutes.post("/admin/api/passkeys/:id/delete-options", async (c) => {
+	const options = await accountStub(c.env).passkeyChallenge(
+		"passkey-change",
+		"delete:" + c.req.param("id"),
+	);
+	return c.json({ ...options, rpId: new URL(c.env.PUBLIC_ORIGIN).hostname }, 200, SECURITY);
+});
+
+adminRoutes.delete("/admin/api/passkeys/:id", async (c) => {
+	const input = await c.req.json().catch(() => null);
+	if (!input?.approval) return c.text("Confirm with a passkey first", 403, SECURITY);
+	try {
+		return c.body(
+			null,
+			(await accountStub(c.env).passkeyDelete(c.req.param("id"), input.approval)) ? 204 : 404,
+		);
+	} catch {
+		return c.text("Passkey removal failed. Confirm again.", 403, SECURITY);
+	}
+});
 
 /** Enqueues a re-triage pass over Inbox mail (`{"force": false}` limits to older rules). */
 adminRoutes.post("/admin/triage/retriage", async (c) => {

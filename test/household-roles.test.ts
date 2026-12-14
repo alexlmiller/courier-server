@@ -1,12 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createExecutionContext, env, reset, waitOnExecutionContext } from "cloudflare:test";
-import { beforeEach, expect, it } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import { accountStub } from "../src/account/stub";
 import { type Action, actionScope, directory } from "../src/household/model";
 import { mailbox } from "../src/household/runtime";
 import worker from "../src/index";
 import { CAP_APNS, CAP_CORE } from "../src/jmap/protocol";
+import {
+	type Bindings,
+	cleanupSuspension,
+	listGrants,
+	liveGrantIds,
+	reconcileGrants,
+} from "../src/mcp/oauth";
 import { officialTopic } from "../src/push/envelope";
+import { base64 } from "../src/util/ids";
 import { accessHeaders, authenticator, ORIGIN } from "./helpers";
 import { listen } from "./household-socket";
 
@@ -215,8 +223,17 @@ it("closes active sockets on suspension and keeps device registrations out after
 		return JSON.parse(result.body).methodResponses[0][1];
 	}
 	try {
+		const keys = (await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, [
+			"deriveBits",
+		])) as CryptoKeyPair;
+		const raw = new Uint8Array(
+			(await crypto.subtle.exportKey("raw", keys.publicKey)) as ArrayBuffer,
+		);
+		const publicKey = [base64(new Uint8Array(16)), base64(raw)].join(".");
 		const devices = await push("PushDevice/set", {
-			create: { d: { deviceToken: "ab".repeat(32), bundleId: officialTopic } },
+			create: {
+				d: { deviceToken: "ab".repeat(32), bundleId: officialTopic, route: "relay", publicKey },
+			},
 		});
 		expect(devices.created?.d?.grantId).toBe(grantId);
 		const closed = new Promise<number>((resolve) =>
@@ -250,4 +267,111 @@ it("closes active sockets on suspension and keeps device registrations out after
 	} finally {
 		ws.close();
 	}
+});
+
+it("retires only the suspended member’s credentials and retries failed deletions after resume", async () => {
+	const d = directory(env);
+	const scoped = {
+		...env,
+		CF_ACCOUNT_ID: "fixture",
+		CF_ACCESS_DEVICE_POLICY_ID: "devices",
+		CF_ACCESS_AGENT_POLICY_ID: "agents",
+		CF_ACCESS_PROVISION_TOKEN: "fixture",
+	};
+	const lee = accountStub(await mailbox(scoped, "lee"));
+	await lee.recordDeviceAccessToken("client", "phone", "phone.access", "Phone");
+	await d.associate("phone.access", "lee");
+	const key = await lee.agentKeyCreate("Assistant", "assistant", "assistant.access");
+	await d.associate("assistant.access", "lee", "key:" + key);
+	const owner = accountStub(await mailbox(scoped, "sam"));
+	await owner.recordDeviceAccessToken("client", "owner", "owner.access", "Phone");
+	await d.associate("owner.access", "sam");
+
+	const grant = {
+		id: "old",
+		scope: ["jmap"],
+		clientId: "client",
+		userId: "lee",
+		createdAt: 1,
+		metadata: { kind: "device" },
+	};
+	await env.OAUTH_KV.put("grant:lee:old", JSON.stringify(grant));
+	await env.OAUTH_KV.put("token:lee:old:session", "fixture");
+	await env.OAUTH_KV.put("grant:sam:old", JSON.stringify({ ...grant, userId: "sam" }));
+
+	const deleted: string[] = [];
+	let fail = true;
+	const mock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+		const path = new URL(String(input)).pathname;
+		if (path.includes("/access/policies/") && init?.method === "GET")
+			return Response.json({ success: true, result: { include: [] } });
+		if (path.includes("/access/service_tokens/") && init?.method === "DELETE") {
+			const id = path.split("/").at(-1) ?? "";
+			deleted.push(id);
+			if (id === "phone" && fail) return new Response(null, { status: 503 });
+			return Response.json({ success: true, result: { id } });
+		}
+		throw new Error("Unexpected request");
+	});
+	try {
+		await apply(suspend);
+		expect(await d.suspendedMembers()).toEqual(["lee"]);
+		await cleanupSuspension(scoped, "lee");
+		expect(deleted.sort()).toEqual(["assistant", "phone"]);
+		expect(await env.OAUTH_KV.get("grant:lee:old")).toBeNull();
+		expect(await env.OAUTH_KV.get("token:lee:old:session")).toBeNull();
+		expect(await env.OAUTH_KV.get("grant:sam:old")).not.toBeNull();
+		expect(await d.service("owner.access", false)).toMatchObject({ principal: "sam" });
+
+		await apply({ ...suspend, suspended: false });
+		const session = await signIn("lee");
+		await expect(async () => d.associate("stale.access", "lee")).rejects.toThrow();
+		expect((await lee.agents()).keys).toEqual([]);
+		expect(await lee.agentCheck("assistant.access", false)).toBeNull();
+		expect(await d.service("assistant.access", true)).toBeNull();
+		expect(await d.service("phone.access", false)).toBeNull();
+		expect(await lee.retiredTokens()).toEqual([
+			{ tokenId: "phone", accessClientId: "phone.access" },
+		]);
+
+		// An old grant can arrive late via KV. Even a new grant issued in the
+		// same second as suspension has an unambiguous generation marker.
+		const current = {
+			...grant,
+			id: "new",
+			metadata: { kind: "device", revokedBefore: session.revokedBefore },
+		};
+		const active = await mailbox(scoped, "lee", session);
+		const list = (items: unknown[]) =>
+			listGrants({
+				...active,
+				OAUTH_PROVIDER: { listUserGrants: async () => ({ items }) },
+			} as unknown as Bindings);
+		expect(await list([grant])).toEqual([]);
+		expect((await list([grant, current])).map((g) => g.grantId)).toEqual(["new"]);
+		await env.OAUTH_KV.put("grant:lee:old", JSON.stringify(grant));
+		await env.OAUTH_KV.put("grant:lee:new", JSON.stringify(current));
+		expect(await liveGrantIds(active)).toEqual(["new"]);
+		await lee.recordDeviceAccessToken("client", "new-phone", "new.access", "Phone");
+		await d.associate("new.access", "lee", undefined, session.revokedBefore);
+		fail = false;
+		await reconcileGrants(active);
+		await reconcileGrants(active);
+		expect(deleted).toEqual(["assistant", "phone", "phone"]);
+		expect(await lee.retiredTokens()).toEqual([]);
+		expect(await env.OAUTH_KV.get("grant:lee:old")).toBeNull();
+		expect(await env.OAUTH_KV.get("grant:lee:new")).not.toBeNull();
+		expect(await d.service("new.access", false)).toMatchObject({ principal: "lee" });
+	} finally {
+		mock.mockRestore();
+	}
+});
+
+it("retains a suspended member’s token IDs without a provisioning credential", async () => {
+	const lee = accountStub(await mailbox(env, "lee"));
+	await lee.recordDeviceAccessToken("one", "token", "one.access", "Phone");
+	await apply(suspend);
+	await cleanupSuspension(env, "lee");
+	await apply({ ...suspend, suspended: false });
+	expect(await lee.retiredTokens()).toEqual([{ tokenId: "token", accessClientId: "one.access" }]);
 });

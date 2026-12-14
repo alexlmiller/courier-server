@@ -3,11 +3,13 @@
 // shared by JMAP (`GoogleCalendarSync/*`) and `/admin/api/google-calendar`.
 import type { Store } from "../account/store";
 import {
+	calendarZoneKey,
 	DEFAULT_GOOGLE_INTERVAL_MINUTES,
 	type GoogleSyncMode,
 	type GoogleSyncRow,
 	MAX_GOOGLE_INTERVAL_MINUTES,
 	MIN_GOOGLE_INTERVAL_MINUTES,
+	providerCalendarId,
 	scheduleGooglePull,
 } from "../dav/google-sync";
 import { DavHandler } from "../dav/handler";
@@ -69,7 +71,7 @@ export function listGoogleSyncs(store: Store): GoogleCalendarSyncView[] {
 		calendarHref: `/dav/calendars/${encodeURIComponent(store.accountId)}/${encodeURIComponent(r.slug)}/`,
 		name: r.display_name,
 		color: r.color,
-		googleCalendarId: r.google_calendar_id,
+		googleCalendarId: providerCalendarId(r.google_calendar_id, r.account_id),
 		accountId: r.account_id,
 		mode: r.mode,
 		intervalMinutes: r.interval_minutes,
@@ -91,8 +93,8 @@ export function upsertGoogleSync(
 	addresses: string[],
 	input: UpsertGoogleSyncInput,
 ): GoogleCalendarSyncView {
-	const googleCalendarId = input.googleCalendarId.trim();
-	if (!googleCalendarId || googleCalendarId.length > 300) {
+	const requested = input.googleCalendarId.trim();
+	if (!requested || requested.length > 300 || requested.startsWith("primary:")) {
 		throw new Error("googleCalendarId is required");
 	}
 	if (!validMode(input.mode)) {
@@ -101,7 +103,9 @@ export function upsertGoogleSync(
 	const color =
 		input.color && /^#[0-9A-Fa-f]{6}$/.test(input.color.trim()) ? input.color.trim() : null;
 	const intervalMinutes = validInterval(input.intervalMinutes);
-	const slug = (input.calendarSlug?.trim() || googleCalendarId)
+	const defaultSlug =
+		requested === "primary" && input.accountId ? `primary-${input.accountId}` : requested;
+	const slug = (input.calendarSlug?.trim() || defaultSlug)
 		.toLowerCase()
 		.replace(/[^a-z0-9._-]+/g, "-")
 		.replace(/^-+|-+$/g, "")
@@ -117,17 +121,27 @@ export function upsertGoogleSync(
 			"SELECT * FROM google_cal_sync WHERE collection_id = ?",
 			col.id,
 		);
-		if (input.accountId && !store.one("SELECT 1 FROM cal_account WHERE id = ?", input.accountId))
-			throw new Error("accountId is not a connected account");
+		const accountId = input.accountId ?? existing?.account_id ?? null;
+		const connected = accountId
+			? store.one<{ email: string }>("SELECT email FROM cal_account WHERE id = ?", accountId)
+			: null;
+		if (accountId && !connected) throw new Error("accountId is not a connected account");
+		const primary = requested === "primary" && connected;
+		const legacy = existing?.google_calendar_id === "primary" && existing.account_id === accountId;
+		const googleCalendarId = primary && !legacy ? `primary:${accountId}` : requested;
+		// Keep explicit calendar IDs unique, including a primary previously selected by address.
+		// Earlier mirrors may still store the literal "primary".
 		if (
 			store.one(
-				"SELECT 1 FROM google_cal_sync WHERE google_calendar_id = ? AND collection_id != ?",
-				googleCalendarId,
+				"SELECT 1 FROM google_cal_sync g LEFT JOIN cal_account a ON a.id=g.account_id " +
+					"WHERE g.collection_id != ? AND (g.google_calendar_id = ? OR " +
+					"CASE WHEN g.google_calendar_id IN ('primary','primary:' || g.account_id) THEN a.email ELSE g.google_calendar_id END = ?)",
 				col.id,
+				googleCalendarId,
+				primary ? primary.email : requested,
 			)
 		)
 			throw new Error("this Google calendar is already linked to another calendar");
-		const accountId = input.accountId ?? existing?.account_id ?? null;
 		if (store.policy.requireGoogleAccount && (!accountId || store.policy.shared))
 			throw new Error("Choose a Google account linked to your personal mailbox.");
 		if (
@@ -155,6 +169,7 @@ export function upsertGoogleSync(
 				col.id,
 			);
 			if (resetCursor) {
+				store.run("DELETE FROM meta WHERE key = ?", calendarZoneKey(col.id));
 				store.run("DELETE FROM google_cal_item WHERE collection_id = ?", col.id);
 			}
 		} else {
@@ -228,6 +243,7 @@ export function deleteGoogleSync(store: Store, collectionId: string): boolean {
 	store.tx(() => {
 		store.run("DELETE FROM google_cal_item WHERE collection_id = ?", collectionId);
 		store.run("DELETE FROM google_cal_sync WHERE collection_id = ?", collectionId);
+		store.run("DELETE FROM meta WHERE key = ?", calendarZoneKey(collectionId));
 	});
 	return true;
 }

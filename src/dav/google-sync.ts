@@ -105,6 +105,13 @@ export type GoogleSyncRow = {
 	completed_at: number | null;
 };
 
+// "primary" is relative to the connected Google account. Keep its internal unique key off the wire.
+export function providerCalendarId(id: string, accountId: string | null): string {
+	return accountId && id === `primary:${accountId}` ? "primary" : id;
+}
+
+export const calendarZoneKey = (collectionId: string) => `google_calendar_zone:${collectionId}`;
+
 export function parseGoogleOAuthSecret(raw: string | undefined): GoogleOAuthConfig | null {
 	if (!raw) return null;
 	try {
@@ -549,7 +556,7 @@ export function mergeGoogleEventIntoCal(
 // ---------------------------------------------------------------------------------------------
 // Local RFC 5545 iCalendar -> Google Event JSON (for two-way push)
 
-function icalTimeToGoogle(p: Prop, defaultTz = "America/Denver"): GoogleDateTime | null {
+function icalTimeToGoogle(p: Prop, defaultTz?: string): GoogleDateTime | null {
 	const v = p.value.trim();
 	const valType = param(p, "VALUE")?.toUpperCase();
 	if (valType === "DATE" || /^\d{8}$/.test(v)) {
@@ -565,6 +572,7 @@ function icalTimeToGoogle(p: Prop, defaultTz = "America/Denver"): GoogleDateTime
 		return { dateTime: `${isoBase}Z`, timeZone: "UTC" };
 	}
 	const tz = param(p, "TZID") || defaultTz;
+	if (!tz) throw new Error("google-calendar-time-zone-missing");
 	// Compute the RFC 3339 offset for the local wall-clock time in `tz`.
 	const offset = offsetForWallClock(
 		Number(y),
@@ -616,12 +624,13 @@ function offsetForWallClock(
 		const diff1 = parseLocal(approxUtc) - approxUtc;
 		const utc = approxUtc - diff1;
 		const diff2 = parseLocal(utc) - utc;
+		if (parseLocal(approxUtc - diff2) !== approxUtc) throw new Error("nonexistent-local-time");
 		const offsetMin = Math.round(diff2 / 60_000);
 		const sign = offsetMin >= 0 ? "+" : "-";
 		const abs = Math.abs(offsetMin);
 		return `${sign}${String(Math.floor(abs / 60)).padStart(2, "0")}:${String(abs % 60).padStart(2, "0")}`;
 	} catch {
-		return "Z";
+		throw new Error("google-calendar-invalid-local-time");
 	}
 }
 
@@ -638,7 +647,10 @@ function parseDurationMinutes(trigger: string): number | null {
 	return weeks * 10080 + days * 1440 + hours * 60 + mins + Math.round(secs / 60);
 }
 
-export function icalToGoogleEvent(ics: string): Record<string, unknown> | null {
+export function icalToGoogleEvent(
+	ics: string,
+	calendarZone?: string,
+): Record<string, unknown> | null {
 	let cal: Comp;
 	try {
 		cal = parseCal(ics);
@@ -652,13 +664,13 @@ export function icalToGoogleEvent(ics: string): Record<string, unknown> | null {
 
 	const dtstart = prop(master, "DTSTART");
 	if (!dtstart) return null;
-	const start = icalTimeToGoogle(dtstart);
+	const start = icalTimeToGoogle(dtstart, calendarZone);
 	if (!start) return null;
 
 	let end: GoogleDateTime | null = null;
 	const dtend = prop(master, "DTEND");
 	if (dtend) {
-		end = icalTimeToGoogle(dtend);
+		end = icalTimeToGoogle(dtend, calendarZone);
 	} else if (start.date) {
 		const ms = Date.parse(`${start.date}T00:00:00Z`) + 86_400_000;
 		end = { date: new Date(ms).toISOString().slice(0, 10) };
@@ -798,7 +810,12 @@ export function noteAccount(
 			accountId,
 			now - 3_600_000,
 		);
-	else if (error === "oauth-http-400" || error === "oauth-http-401" || error === "http-401")
+	else if (
+		error === "missing-oauth-secret" ||
+		error === "oauth-http-400" ||
+		error === "oauth-http-401" ||
+		error === "http-401"
+	)
 		store.run(
 			"UPDATE cal_account SET state = 'reconnect', last_error = ? WHERE id = ?",
 			error,
@@ -1001,7 +1018,7 @@ export async function runGoogleCalPull(
 		params.set("pageToken", before.next_page_token);
 	}
 
-	const url = `${GOOGLE_CALENDAR_API}/calendars/${encodeURIComponent(before.google_calendar_id)}/events?${params.toString()}`;
+	const url = `${GOOGLE_CALENDAR_API}/calendars/${encodeURIComponent(providerCalendarId(before.google_calendar_id, before.account_id))}/events?${params.toString()}`;
 	let res: Response;
 	try {
 		res = await deps.fetcher(url, {
@@ -1078,6 +1095,10 @@ export async function runGoogleCalPull(
 		if (deps.owned && !deps.owned()) return false;
 		const cur = readSync();
 		if (!cur || cur.gen !== payload.gen || cur.binding !== before.binding) return false;
+		// Keep the provider's calendar zone for floating CalDAV times, even across restarts.
+		const zoneKey = calendarZoneKey(payload.collectionId);
+		if (typeof page.timeZone === "string" && page.timeZone && page.timeZone !== store.meta(zoneKey))
+			store.setMeta(zoneKey, page.timeZone);
 		const dav = new DavHandler(store, store.accountId, deps.addresses);
 		let changed = 0;
 
@@ -1240,15 +1261,16 @@ export async function pushExceptions(
 	fetcher: Fetcher,
 	headers: Record<string, string>,
 	current: () => boolean,
+	calendarZone?: string,
 ): Promise<void> {
 	const cal = parseCal(ics);
 	for (const event of cal.children) {
 		if (event.name !== "VEVENT") continue;
 		const rid = prop(event, "RECURRENCE-ID");
 		if (!rid) continue;
-		const original = icalTimeToGoogle(rid);
+		const original = icalTimeToGoogle(rid, calendarZone);
 		const key = original?.dateTime ?? original?.date;
-		const body = icalToGoogleEvent(writeCal({ ...cal, children: [event] }));
+		const body = icalToGoogleEvent(writeCal({ ...cal, children: [event] }), calendarZone);
 		if (!key || !body) throw new Error("google-invalid-exception");
 		if (!current()) return;
 		const response = await fetcher(
@@ -1333,7 +1355,7 @@ export async function runGoogleCalPush(
 	deps: GoogleSyncDeps,
 	payload: { collectionId: string; uid: string; seq: number; deleted: boolean; binding?: string },
 	now = Date.now(),
-): Promise<boolean> {
+): Promise<boolean | "reconnect"> {
 	const { store } = deps;
 	const sync = store.one<GoogleSyncRow>(
 		"SELECT * FROM google_cal_sync WHERE collection_id = ?",
@@ -1391,13 +1413,26 @@ export async function runGoogleCalPush(
 		accessToken = await googleTokenFor(deps, sync.account_id, now);
 	} catch (e) {
 		const msg = (e as Error).message;
-		if (msg === "missing-oauth-secret") return false;
+		if (!current()) return false;
+		if (msg === "missing-oauth-secret") {
+			store.tx(() => {
+				noteAccount(store, sync.account_id, msg, now);
+				store.run(
+					"UPDATE google_cal_sync SET last_attempt_at=?, last_error=? WHERE collection_id=?",
+					now,
+					msg,
+					payload.collectionId,
+				);
+				store.change("Calendar", payload.collectionId, "u");
+			});
+			return "reconnect";
+		}
 		store.tx(() => noteAccount(store, sync.account_id, msg, now));
 		throw e;
 	}
 	if (!current()) return false;
 	const isCopy = COPY_UID.test(payload.uid);
-	const calUrl = `${GOOGLE_CALENDAR_API}/calendars/${encodeURIComponent(sync.google_calendar_id)}/events`;
+	const calUrl = `${GOOGLE_CALENDAR_API}/calendars/${encodeURIComponent(providerCalendarId(sync.google_calendar_id, sync.account_id))}/events`;
 
 	// A competing Google revision wins. Keep the rejected local edit for owner recovery,
 	// even if a pull already consumed the remote change while the write was pending.
@@ -1489,7 +1524,8 @@ export async function runGoogleCalPush(
 	}
 
 	if (!currentObj) return false;
-	const body = icalToGoogleEvent(currentObj.data);
+	const calendarZone = store.meta(calendarZoneKey(payload.collectionId));
+	const body = icalToGoogleEvent(currentObj.data, calendarZone);
 	if (!body) return false;
 
 	const headers = { authorization: `Bearer ${accessToken}`, "content-type": "application/json" };
@@ -1593,6 +1629,7 @@ export async function runGoogleCalPush(
 		deps.fetcher,
 		headers,
 		current,
+		calendarZone,
 	);
 	if (current())
 		store.tx(() =>

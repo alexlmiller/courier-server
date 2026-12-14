@@ -198,7 +198,7 @@ const SKIPS = { "cancelled": "cancelled", "type": "not a meeting", "nosync": "#n
 	"all-day": "all day", "free": "free", "no-reply": "not answered", "hours": "outside hours" };
 const GERRORS = { "not-configured": "GOOGLE_TOKEN_KEY or the Google OAuth client is not set", "state": "That sign-in didn't start in this browser",
 	"denied": "Google sign-in was cancelled", "exchange": "Google refused the sign-in code", "no-refresh-token": "Google sent no lasting token",
-	"scope": "Calendar access wasn't granted", "no-email": "Google didn't say which account this is", "save": "The account couldn't be saved" };
+	"scope": "Calendar access wasn't granted", "identity": "Couldn’t verify the Google account. Reconnect and allow access to your email address.", "save": "The account couldn't be saved" };
 
 function h(tag, attrs, ...kids) {
 	const el = document.createElement(tag);
@@ -224,14 +224,16 @@ async function call(method, path, body) {
 	const init = { method };
 	if (method !== "GET") {
 		init.headers = { "content-type": "application/json" };
-		if (method !== "DELETE") init.body = JSON.stringify(body ?? {});
+		if (method !== "DELETE" || body !== undefined) init.body = JSON.stringify(body ?? {});
 	}
 	const res = await fetch(path, init);
 	if (!res.ok) throw new Error(await res.text());
 	return res.status === 204 ? null : res.json();
 }
 async function jmap(name, args) {
-	const out = await call("POST", "/admin/api/jmap", { methodCalls: [[name, args || {}, "0"]] });
+	const methodCalls = [[name, args || {}, "0"]];
+	let out = await call("POST", "/admin/api/jmap", { methodCalls });
+	if (out.approval) out = await call("POST", "/admin/api/jmap", { methodCalls, approval: await assertPasskey(out.approval) });
 	const res = out.methodResponses[0];
 	if (res[0] === "error") throw new Error(res[1].description || res[1].type);
 	for (const k of ["notCreated", "notUpdated", "notDestroyed"]) {
@@ -972,7 +974,7 @@ const VIEWS = {
 			S.grants.filter((g) => g.kind === "device").map(grant),
 			h("div", { class: "sh" }, "Passkeys"),
 			S.passkeys.map((p) => h("div", { class: "r" }, h("span", { class: "c1 cut" }, h("b", {}, p.name), " ", h("small", {}, "used " + ago(p.lastUsedAt))),
-				armed("Delete", "Delete " + p.name, () => call("DELETE", "/admin/api/passkeys/" + encodeURIComponent(p.id))))),
+				armed("Delete", "Delete " + p.name, () => removePasskey(p.id)))),
 			passkeyForm(),
 			permissionsLink(),
 		] };
@@ -1311,6 +1313,16 @@ const SHEETS = {
 
 async function createKey(name) {
 	const o = await call("POST", "/admin/api/agents/options", { name });
+	return call("POST", "/admin/api/agents", { name, assertion: await assertPasskey(o) });
+}
+
+async function removePasskey(id) {
+	const path = "/admin/api/passkeys/" + encodeURIComponent(id);
+	const o = await call("POST", path + "/delete-options");
+	await call("DELETE", path, { approval: await assertPasskey(o) });
+}
+
+async function assertPasskey(o) {
 	const cred = await navigator.credentials.get({ publicKey: {
 		challenge: unb64u(o.challenge),
 		rpId: o.rpId,
@@ -1318,14 +1330,15 @@ async function createKey(name) {
 		allowCredentials: o.ids.map((id) => ({ type: "public-key", id: unb64u(id) })),
 	} });
 	const r = cred.response;
-	return call("POST", "/admin/api/agents", { name, assertion: { id: cred.id, clientDataJSON: b64u(r.clientDataJSON),
-		authenticatorData: b64u(r.authenticatorData), signature: b64u(r.signature) } });
+	return { id: cred.id, clientDataJSON: b64u(r.clientDataJSON),
+		authenticatorData: b64u(r.authenticatorData), signature: b64u(r.signature) };
 }
 
 async function addPasskey(name) {
 	if (!window.PublicKeyCredential || !navigator.credentials?.create)
 		throw new Error("Open My account in a browser that supports passkeys.");
 	const o = await call("POST", "/admin/api/passkeys/options");
+	const approval = o.approval ? await assertPasskey(o.approval) : undefined;
 	const cred = await navigator.credentials.create({ publicKey: {
 		challenge: unb64u(o.challenge),
 		rp: o.rp,
@@ -1341,7 +1354,7 @@ async function addPasskey(name) {
 	});
 	const r = cred.response;
 	await call("POST", "/admin/api/passkeys", { id: cred.id, clientDataJSON: b64u(r.clientDataJSON), authenticatorData: b64u(r.getAuthenticatorData()),
-		publicKey: b64u(r.getPublicKey()), alg: r.getPublicKeyAlgorithm(), name });
+		publicKey: b64u(r.getPublicKey()), alg: r.getPublicKeyAlgorithm(), name, approval });
 }
 
 const gerror = new URLSearchParams(location.search).get("gerror");

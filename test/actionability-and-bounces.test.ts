@@ -2,6 +2,7 @@
 // Tests for the actionability upgrade filter (RULES_VERSION = 4) and inbound/webhook bounce handling.
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
+import { failedRecipients, parseInbound } from "../src/account/bounces";
 import { Store } from "../src/account/store";
 import { namedStub } from "../src/account/stub";
 import { acceptMessage } from "../src/ingest/accept";
@@ -305,4 +306,46 @@ describe("bounce detection and delivery lifecycle events", () => {
 		expect(notice?.triage).toMatchObject({ importance: "high", reason: "delivery bounce" });
 		expect((notice?.keywords as Record<string, boolean>)?.$important).toBe(true);
 	});
+});
+
+it("only takes explicit failed recipients from a delivery report", () => {
+	const raw = enc(
+		[
+			"From: postmaster@mx.example",
+			"Subject: Delivery failed",
+			'Content-Type: multipart/report; report-type=delivery-status; boundary="fail"',
+			"",
+			"--fail",
+			"Content-Type: text/plain",
+			"",
+			"Cc: other@example.org",
+			"Final-Recipient: rfc822; misleading@example.org",
+			"Action: failed",
+			"",
+			"--fail",
+			"Content-Type: message/delivery-status",
+			"",
+			"Reporting-MTA: dns; mx.example",
+			"",
+			"Final-Recipient: rfc822; failed@example.org",
+			"Action: failed",
+			"Status: 5.1.1",
+			"Diagnostic-Code: smtp; 550 unknown",
+			"",
+			"Final-Recipient: rfc822; pending@example.org",
+			"Action: delayed",
+			"Status: 4.1.1",
+			"",
+			"--fail",
+			"Content-Type: text/rfc822-headers",
+			"",
+			"Cc: quoted@example.org",
+			"--fail--",
+			"",
+		].join("\r\n"),
+	);
+	expect([...failedRecipients(parseInbound(raw))]).toEqual([["failed@example.org", "550 unknown"]]);
+	expect([
+		...failedRecipients(parseInbound(mime(["Subject: Delivery failed"], "Cc: quoted@example.org"))),
+	]).toEqual([]);
 });

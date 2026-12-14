@@ -113,9 +113,10 @@ export class DirectoryDO extends DurableObject<Env> {
 		session.operator = session.operator && session.management === "operator";
 		return session;
 	}
-	async associate(who: string, account: string, agent?: string) {
+	async associate(who: string, account: string, agent?: string, generation?: number) {
 		const s = this.state();
-		sessionFor(s, account);
+		// A suspension while provisioning must not let an old login add a new credential.
+		check(sessionFor(s, account).revokedBefore === generation);
 		check(who && who.length < 250 && !Object.hasOwn(s.services, who) && !(who in Object.prototype));
 		s.services[who] = agent ? { id: account, agent } : { id: account };
 		this.put("directory", s);
@@ -129,19 +130,34 @@ export class DirectoryDO extends DurableObject<Env> {
 	}
 	async forgetAgent(account: string, agent: string) {
 		const s = this.state();
-		for (const [key, entry] of Object.entries(s.services))
-			if (entry.id === account && entry.agent === agent) delete s.services[key];
+		const entries = Object.entries(s.services).filter(
+			([, e]) => e.id === account && e.agent === agent,
+		);
+		if (
+			!entries.length &&
+			!s.delegates[account + ":" + agent] &&
+			!s.agentShares?.some((g) => g.member === account && g.agent === agent)
+		)
+			return;
+		for (const [key] of entries) delete s.services[key];
 		delete s.delegates[account + ":" + agent];
 		s.agentShares = (s.agentShares ?? []).filter((g) => g.member !== account || g.agent !== agent);
 		s.version++;
 		this.put("directory", s);
 	}
-	async authenticate(token: string, client: boolean): Promise<Session | null> {
+	async authenticate(token: string, client: boolean, username = ""): Promise<Session | null> {
 		if (!token.startsWith("courier-") || token.length > 140) return null;
 		const hash = await keyFor(this.key(), "app:" + token);
 		const s = this.state();
 		const p = s.passwords.find((row) => row.hash === hash);
 		if (!p || box(s, p.owner).suspended) return null;
+		if (
+			username &&
+			username !== p.owner &&
+			username !== box(s, p.owner).address &&
+			(!Object.hasOwn(s.aliases, username) || s.aliases[username]?.id !== p.owner)
+		)
+			return null;
 		const protocols = p.protocols.filter((k) => !client || s.protocols.includes(k));
 		return { ...sessionFor(s, p.owner), operator: false, app: { id: p.id, protocols } };
 	}
@@ -171,6 +187,11 @@ export class DirectoryDO extends DurableObject<Env> {
 		if (!actor.startsWith("member:")) return false;
 		const member = actor.slice(7);
 		return b.members[member] === "send" && !box(s, member).suspended;
+	}
+	async suspendedMembers() {
+		return Object.values(this.state().accounts)
+			.filter((b) => b.login && b.suspended && b.revokedBefore)
+			.map((b) => b.id);
 	}
 	async active() {
 		return Object.values(this.state().accounts)
@@ -404,7 +425,7 @@ export class DirectoryDO extends DurableObject<Env> {
 				const target = box(s, op.account);
 				target.suspended = op.suspended;
 				if (op.suspended) {
-					target.revokedBefore = Date.now();
+					target.revokedBefore = Math.max(Date.now(), (target.revokedBefore ?? 0) + 1);
 					s.pushEpochs ??= {};
 					for (const b of Object.values(s.accounts)) {
 						for (const member of Object.keys(b.members)) {

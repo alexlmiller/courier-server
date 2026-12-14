@@ -5,6 +5,7 @@ import type { Store } from "../account/store";
 import { occurrences, sameMeeting } from "../dav/dedup";
 import { BOUNDS_VERSION } from "../dav/handler";
 import { address, type Comp, param, parseCal, prop, writeCal } from "../dav/ical";
+import { household } from "../household/model";
 import { normalizeDeviceTokens } from "../jmap/devices";
 import { mailboxByRole } from "../jmap/mail";
 import { deleteObject } from "../jmap/objects";
@@ -23,6 +24,7 @@ export function apnsConfig(env: Env): ApnsConfig | null {
 	const relay = relayConfig(env);
 	if (!relay && !(env.APNS_KEY && env.APNS_KEY_ID && env.APNS_TEAM_ID)) return null;
 	return {
+		requireEncrypted: household(env),
 		key: env.APNS_KEY ?? "",
 		keyId: env.APNS_KEY_ID ?? "",
 		teamId: env.APNS_TEAM_ID ?? "",

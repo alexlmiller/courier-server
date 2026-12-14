@@ -3,9 +3,10 @@
 // receiptId, so a redelivered queue message never creates a second Email.
 
 import { rawKey } from "../account/blobs";
+import { parseInbound } from "../account/bounces";
 import { accountStub } from "../account/stub";
 import { mailbox } from "../household/runtime";
-import { MailcoreError, parseEmail } from "../mailcore";
+import { MailcoreError } from "../mailcore";
 import { loginLinks } from "../push/links";
 import { contentHash } from "./dedupe";
 import type { IngestMessage } from "./types";
@@ -27,9 +28,9 @@ export async function handleIngestBatch(
 			const obj = await env.BLOBS.get(rawKey(receiptId));
 			if (!obj) throw new Error(`raw/${receiptId} missing`);
 			const raw = new Uint8Array(await obj.arrayBuffer());
-			let parsed: ReturnType<typeof parseEmail>;
+			let parsed: ReturnType<typeof parseInbound>;
 			try {
-				parsed = parseEmail(raw);
+				parsed = parseInbound(raw);
 			} catch (e) {
 				if (e instanceof MailcoreError) {
 					await account.failReceipt(receiptId, e.message);

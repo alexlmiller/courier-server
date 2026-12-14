@@ -11,8 +11,14 @@ import { type Args, getIds, MethodError } from "./protocol";
 /** `grantId` of a PushDevice created with the account token. */
 export const OWNER_DEVICE = "owner";
 
-function validRoute(obj: Record<string, unknown>) {
-	if (obj.route == null && obj.publicKey == null) return true;
+function validRoute(ctx: MailContext, obj: Record<string, unknown>) {
+	if (obj.route == null && obj.publicKey == null) return !ctx.requireEncryptedPush;
+	if (
+		obj.route === "direct" &&
+		ctx.apnsBundleIds?.length &&
+		!ctx.apnsBundleIds.includes(String(obj.bundleId))
+	)
+		return false;
 	if (typeof obj.publicKey !== "string" || !recipientKey.test(obj.publicKey)) return false;
 	return (
 		obj.route === "direct" ||
@@ -38,14 +44,16 @@ export const PUSH_DEVICE: TypeDef = {
 		 */
 		grantId: { type: "Id", serverSet: true },
 	},
-	beforeUpdate: (_ctx, obj, patch) =>
-		!validRoute({ ...obj, ...patch }) || (obj.publicKey && "publicKey" in patch && !patch.publicKey)
+	beforeUpdate: (ctx, obj, patch) =>
+		!validRoute(ctx, { ...obj, ...patch }) ||
+		(obj.publicKey && "publicKey" in patch && !patch.publicKey)
 			? { type: "invalidProperties", properties: ["publicKey", "route"] }
 			: "alertLevel" in patch && !ALERT_LEVELS.includes(patch.alertLevel as AlertLevel)
 				? { type: "invalidProperties", properties: ["alertLevel"] }
 				: null,
 	beforeCreate: (ctx, obj) => {
-		if (!validRoute(obj)) return { type: "invalidProperties", properties: ["publicKey", "route"] };
+		if (!validRoute(ctx, obj))
+			return { type: "invalidProperties", properties: ["publicKey", "route"] };
 		if (!ALERT_LEVELS.includes(obj.alertLevel as AlertLevel))
 			return { type: "invalidProperties", properties: ["alertLevel"] };
 		if (!/^[0-9a-f]{64,200}$/i.test(obj.deviceToken as string))
@@ -59,7 +67,7 @@ export const PUSH_DEVICE: TypeDef = {
 		const allowed = ctx.apnsBundleIds ?? [];
 		if (
 			!/^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/.test(bundle) ||
-			(allowed.length && !allowed.includes(bundle))
+			(obj.route !== "relay" && allowed.length && !allowed.includes(bundle))
 		)
 			return { type: "invalidProperties", properties: ["bundleId"] };
 		obj.grantId = ctx.grantId ?? OWNER_DEVICE;

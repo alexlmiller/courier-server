@@ -20,7 +20,13 @@ import { handleEmail } from "./ingest/email";
 import { handleIngestBatch } from "./ingest/queue";
 import type { IngestMessage } from "./ingest/types";
 import { jmapRoutes } from "./jmap/routes";
-import { authorizeRoutes, handleAccessMcp, oauthProvider, reconcileGrants } from "./mcp/oauth";
+import {
+	authorizeRoutes,
+	cleanupSuspension,
+	handleAccessMcp,
+	oauthProvider,
+	reconcileGrants,
+} from "./mcp/oauth";
 import { trackingFetch, trackingHost } from "./tracking";
 import { webmailRoutes } from "./webmail";
 
@@ -94,6 +100,13 @@ export default {
 				await tick(await mailbox(env, name));
 			} catch {
 				console.error("Mailbox watchdog failed", name);
+			}
+		}
+		for (const id of await d.suspendedMembers()) {
+			try {
+				await cleanupSuspension(env, id);
+			} catch {
+				console.warn("Suspension cleanup pending", id);
 			}
 		}
 		await d.backup();

@@ -77,23 +77,10 @@ davRoutes.all("/dav/*", async (c) => {
 		return c.text("Bad Request", 400);
 	}
 	const res = await accountStub(c.env).dav(
-		{ method: c.req.method, path, headers, body },
+		{ method: c.req.method, path, headers, body, protocols: c.env.HOUSEHOLD?.app?.protocols },
 		actor.kind === "device" ? actor : undefined,
 	);
 	// A revoked grant: the same challenge as a missing credential (RFC 9110 section 15.5.2).
 	if (res.status === 401) return challenge();
-	let xml = res.body;
-	if (xml && c.env.HOUSEHOLD?.app) {
-		const services = c.env.HOUSEHOLD.app.protocols;
-		for (const [kind, element] of [
-			["carddav", "addressbook-home-set"],
-			["caldav", "calendar-home-set"],
-		] as const)
-			if (!services.includes(kind))
-				xml = xml.replace(
-					new RegExp("<[a-z]+:" + element + "[^>]*>[^]*?</[a-z]+:" + element + ">", "gi"),
-					"",
-				);
-	}
-	return new Response(xml || null, { status: res.status, headers: res.headers });
+	return new Response(res.body || null, { status: res.status, headers: res.headers });
 });

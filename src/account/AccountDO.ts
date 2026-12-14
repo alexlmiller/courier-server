@@ -154,8 +154,9 @@ import {
 	gatewayPaused,
 	HOSTED_PROCESSING_KEY,
 	hostedProcessingAllowed,
+	hostedProcessingAvailable,
 } from "../triage/workers-ai";
-import { newId, ulid } from "../util/ids";
+import { newId, sha256Hex, ulid } from "../util/ids";
 import {
 	awaitDelete,
 	type BlobDownloadSpec,
@@ -167,7 +168,12 @@ import {
 	receiptKey,
 	splitPartBlobId,
 } from "./blobs";
-import { applyDeliveryEvent, applyInboundBounce, type DeliveryEventInput } from "./bounces";
+import {
+	applyDeliveryEvent,
+	applyInboundBounce,
+	type DeliveryEventInput,
+	parseInbound,
+} from "./bounces";
 import {
 	bundleIds,
 	SEND_AS_KEY,
@@ -397,6 +403,7 @@ const REINDEX_TRIES = 5;
 const REINDEX_RETRY_MS = 60_000;
 /** Receipts this much older than the newest restored one are checked for re-drive. */
 const REDRIVE_MARGIN_MS = 60 * 60_000;
+const DELETED_RETRY_HOLD = "Possible earlier copy of a deleted delivery. Retry only to recover it.";
 
 export interface ReplicaStatus {
 	epoch: string;
@@ -436,6 +443,8 @@ export interface RestoreReport {
 	redriven?: string[];
 }
 
+type RetiredToken = { tokenId: string; accessClientId: string; agent?: string };
+
 /**
  * One active writer per mailbox. All changes go through its store and
  * change log.
@@ -458,6 +467,23 @@ export class AccountDO extends DurableObject<Env> {
 			}
 		}
 		const cutoff = runtime.revokedBefore ?? 0;
+		// Keep this cursor independent of socket cleanup. A writer may already
+		// have seen the suspension before it supported provider revocation.
+		if (cutoff > (this.ctx.storage.kv.get<number>("accessCutoff") ?? 0) && !this.mode()) {
+			this.store.tx(() => {
+				for (const { client_id } of this.store.all<{ client_id: string }>(
+					"SELECT client_id FROM device_access_token WHERE created_at <= ?",
+					cutoff,
+				))
+					this.retireDevice(client_id);
+				for (const { id } of this.store.all<{ id: string }>(
+					"SELECT id FROM agent_key WHERE revoked_at IS NULL AND created_at <= ?",
+					cutoff,
+				))
+					this.retireAgent(id);
+				this.ctx.storage.kv.put("accessCutoff", cutoff);
+			});
+		}
 		if (cutoff > (this.ctx.storage.kv.get<number>("revokedBefore") ?? 0) && !this.mode()) {
 			// Catch a suspend/resume even if this object slept through the suspension.
 			for (const ws of this.ctx.getWebSockets()) ws.close(1008, "Account suspended");
@@ -617,7 +643,7 @@ export class AccountDO extends DurableObject<Env> {
 		return result;
 	}
 	private aiEnabled() {
-		return String(this.env.SEMANTIC_AI_ENABLED) === "true" && hostedProcessingAllowed(this.store);
+		return hostedProcessingAvailable(this.env) && hostedProcessingAllowed(this.store);
 	}
 
 	readonly schemaVersion: number;
@@ -783,6 +809,7 @@ export class AccountDO extends DurableObject<Env> {
 			store,
 			bucket: this.env.BLOBS,
 			domain: this.env.PRIMARY_DOMAIN,
+			requireEncryptedPush: household(this.base),
 			apnsBundleIds: bundleIds(store, String(this.env.APNS_BUNDLE_IDS ?? "")),
 			allowedSenders: this.allowedSenders(),
 			sendEnabled: String(this.env.SEND_ENABLED) === "true",
@@ -1409,12 +1436,18 @@ export class AccountDO extends DurableObject<Env> {
 				received_at: number;
 				mail_from: string;
 				rcpt_to: string;
+				error: string | null;
 			}>(
-				"SELECT status, email_id, received_at, mail_from, rcpt_to FROM receipt WHERE id = ?",
+				"SELECT status, email_id, received_at, mail_from, rcpt_to, error FROM receipt WHERE id = ?",
 				receiptId,
 			);
 			if (!receipt) throw new Error(`unknown receipt ${receiptId}`);
-			if (receipt.status === "stored" || receipt.status === "rejected") {
+			// Only an explicit retry clears a restore hold. A delayed queue message cannot.
+			if (
+				receipt.status === "stored" ||
+				receipt.status === "rejected" ||
+				(receipt.status === "failed" && receipt.error === DELETED_RETRY_HOLD)
+			) {
 				return { emailId: receipt.email_id, status: receipt.status };
 			}
 			// A tombstone naming this receipt means the user deleted it: never re-deliver.
@@ -2189,16 +2222,31 @@ export class AccountDO extends DurableObject<Env> {
 		};
 	}
 
-	async passkeyRegister(input: RegistrationInput): Promise<PasskeyInfo> {
+	async passkeyRegister(input: RegistrationInput, approval?: AssertionInput): Promise<PasskeyInfo> {
 		this.requireLive();
-		return registerPasskey(this.store, this.relyingParty(), input);
+		if (approval) {
+			await verifyPasskey(
+				this.store,
+				this.relyingParty(),
+				approval,
+				await consentDigest("add"),
+				"passkey-change",
+			);
+			this.requireLive();
+		}
+		return registerPasskey(
+			this.store.guarded(() => this.requireLive()),
+			this.relyingParty(),
+			input,
+			approval?.id,
+		);
 	}
 
 	/** The passkey's name, or why the check failed (a refusal is a result, not an RPC error). */
 	async passkeyVerify(
 		input: AssertionInput,
 		consent: string,
-		purpose: "authorize" | "agent-key" = "authorize",
+		purpose: "authorize" | "agent-key" | "mail-settings" = "authorize",
 	): Promise<{ name: string } | { error: string }> {
 		this.requireLive();
 		try {
@@ -2217,7 +2265,15 @@ export class AccountDO extends DurableObject<Env> {
 		return listPasskeys(this.store);
 	}
 
-	async passkeyDelete(id: string): Promise<boolean> {
+	async passkeyDelete(id: string, approval: AssertionInput): Promise<boolean> {
+		this.requireLive();
+		await verifyPasskey(
+			this.store,
+			this.relyingParty(),
+			approval,
+			await consentDigest("delete:" + id),
+			"passkey-change",
+		);
 		this.requireLive();
 		return deletePasskey(this.store, id);
 	}
@@ -2250,6 +2306,24 @@ export class AccountDO extends DurableObject<Env> {
 		if (this.mode() !== "fenced" && destroyGrantDevices(this.store, grantId)) this.broadcast();
 	}
 
+	// Move provider IDs (never secrets) into local durable storage in the
+	// same transaction as rotation or revocation. This also works while the
+	// mailbox is suspended and its normal jobs are intentionally paused.
+	private queueToken(token: RetiredToken) {
+		this.ctx.storage.kv.put("retired:" + token.tokenId, token);
+	}
+	async retiredTokens() {
+		this.requireLive();
+		return Array.from(
+			this.ctx.storage.kv.list<RetiredToken>({ prefix: "retired:" }),
+			([, token]) => token,
+		);
+	}
+	async confirmTokenDeletion(tokenId: string) {
+		this.requireLive();
+		this.ctx.storage.kv.delete("retired:" + tokenId);
+	}
+
 	/**
 	 * Records the Cloudflare Access Service Token minted for an OAuth device client.
 	 * Returns the previous `token_id` if this device already had one (so the caller can revoke it).
@@ -2261,27 +2335,30 @@ export class AccountDO extends DurableObject<Env> {
 		deviceName: string,
 	): Promise<{ tokenId: string; accessClientId: string } | null> {
 		this.requireLive();
-		const prev = this.store.one<{ token_id: string; access_client_id: string }>(
-			"SELECT token_id, access_client_id FROM device_access_token WHERE client_id = ?",
-			clientId,
-		);
-		this.store.run(
-			`INSERT INTO device_access_token (client_id, token_id, access_client_id, device_name, created_at)
+		return this.store.tx(() => {
+			const prev = this.store.one<{ token_id: string; access_client_id: string }>(
+				"SELECT token_id, access_client_id FROM device_access_token WHERE client_id = ?",
+				clientId,
+			);
+			this.store.run(
+				`INSERT INTO device_access_token (client_id, token_id, access_client_id, device_name, created_at)
 			 VALUES (?, ?, ?, ?, ?)
 			 ON CONFLICT (client_id) DO UPDATE SET
 			   token_id = excluded.token_id,
 			   access_client_id = excluded.access_client_id,
 			   device_name = excluded.device_name,
 			   created_at = excluded.created_at`,
-			clientId,
-			tokenId,
-			accessClientId,
-			deviceName,
-			Date.now(),
-		);
-		return prev && prev.token_id !== tokenId
-			? { tokenId: prev.token_id, accessClientId: prev.access_client_id }
-			: null;
+				clientId,
+				tokenId,
+				accessClientId,
+				deviceName,
+				Date.now(),
+			);
+			if (!prev || prev.token_id === tokenId) return null;
+			const retired = { tokenId: prev.token_id, accessClientId: prev.access_client_id };
+			this.queueToken(retired);
+			return retired;
+		});
 	}
 
 	/** Records a new agent key (docs/run.md). Returns its id. */
@@ -2302,21 +2379,28 @@ export class AccountDO extends DurableObject<Env> {
 	/** Marks an agent key revoked; /mcp refuses it from now on. Returns its Service Token id. */
 	async agentKeyRevoke(id: string): Promise<string | null> {
 		this.requireLive();
-		const row = this.store.one<{ token_id: string }>(
-			"SELECT token_id FROM agent_key WHERE id = ? AND revoked_at IS NULL",
+		return this.store.tx(() => this.retireAgent(id));
+	}
+
+	private retireAgent(id: string) {
+		const row = this.store.one<{ token_id: string; access_client_id: string }>(
+			"SELECT token_id, access_client_id FROM agent_key WHERE id = ? AND revoked_at IS NULL",
 			id,
 		);
 		if (!row) return null;
 		const now = Date.now();
-		this.store.tx(() => {
-			this.store.run("UPDATE agent_key SET revoked_at = ? WHERE id = ?", now, id);
-			// The key's grant id (agentCheck): calls already past /mcp are refused too.
-			this.store.run(
-				"INSERT OR IGNORE INTO revoked_grant (grant_id, revoked_at) VALUES (?, ?)",
-				`key:${id}`,
-				now,
-			);
+		this.queueToken({
+			tokenId: row.token_id,
+			accessClientId: row.access_client_id,
+			agent: "key:" + id,
 		});
+		this.store.run("UPDATE agent_key SET revoked_at = ? WHERE id = ?", now, id);
+		// The key's grant id (agentCheck): calls already past /mcp are refused too.
+		this.store.run(
+			"INSERT OR IGNORE INTO revoked_grant (grant_id, revoked_at) VALUES (?, ?)",
+			`key:${id}`,
+			now,
+		);
 		return row.token_id;
 	}
 
@@ -2392,18 +2476,24 @@ export class AccountDO extends DurableObject<Env> {
 		return out;
 	}
 
-	/** Removes and returns the Cloudflare Access `token_id` linked to `clientId`, if any. */
+	/** Moves a client's token into the retry queue before returning its provider IDs. */
 	async takeDeviceAccessToken(
 		clientId: string,
 	): Promise<{ tokenId: string; accessClientId: string } | null> {
 		this.requireLive();
+		return this.store.tx(() => this.retireDevice(clientId));
+	}
+
+	private retireDevice(clientId: string) {
 		const row = this.store.one<{ token_id: string; access_client_id: string }>(
 			"SELECT token_id, access_client_id FROM device_access_token WHERE client_id = ?",
 			clientId,
 		);
 		if (!row) return null;
 		this.store.run("DELETE FROM device_access_token WHERE client_id = ?", clientId);
-		return { tokenId: row.token_id, accessClientId: row.access_client_id };
+		const retired = { tokenId: row.token_id, accessClientId: row.access_client_id };
+		this.queueToken(retired);
+		return retired;
 	}
 
 	/**
@@ -2496,7 +2586,34 @@ export class AccountDO extends DurableObject<Env> {
 			case "Request": {
 				const att = ws.deserializeAttachment() as WsAttachment | null;
 				if (!att?.actor) return;
+				// A socket belongs to one account DO. Never run part of a multi-mailbox batch here.
+				if (
+					household(this.base) &&
+					Array.isArray(msg.methodCalls) &&
+					msg.methodCalls.some(
+						(call) =>
+							Array.isArray(call) &&
+							call[0] !== "Core/echo" &&
+							call[1] &&
+							typeof call[1] === "object" &&
+							("#accountId" in call[1] ||
+								("accountId" in call[1] && call[1].accountId !== this.env.ACCOUNT_ID)),
+					)
+				) {
+					ws.send(
+						JSON.stringify({
+							"@type": "RequestError",
+							type: "urn:ietf:params:jmap:error:notRequest",
+							status: 400,
+							detail: "Use HTTPS for shared mailbox requests.",
+							...(typeof msg.id === "string" ? { requestId: msg.id } : {}),
+						}),
+					);
+					break;
+				}
 				const { status, body } = await this.runJmap(msg as unknown as JmapRequest, att.actor);
+				if (status === 200 && household(this.base))
+					(body as Args).sessionState = String(this.directoryVersion);
 				const out =
 					status === 200 ? { "@type": "Response", ...body } : { "@type": "RequestError", ...body };
 				if (typeof msg.id === "string") (out as Args).requestId = msg.id;
@@ -2646,7 +2763,15 @@ export class AccountDO extends DurableObject<Env> {
 
 	/** Jobs that may run in the current mode: a quarantined restore only rebuilds its index. */
 	private jobFilter(mode: string | null): string {
-		return mode === "quarantine" ? "AND kind = 'reindex'" : "";
+		if (mode === "quarantine") return "AND kind = 'reindex'";
+		// A missing Google token must not consume pending local edits. Reconnect or an
+		// explicit resync clears this mirror's error. A relink invalidates its old binding.
+		return `AND (kind != 'google-cal-push' OR NOT json_valid(payload) OR NOT EXISTS (
+			SELECT 1 FROM google_cal_sync g
+			WHERE g.collection_id=json_extract(job.payload,'$.collectionId')
+			AND g.binding=COALESCE(json_extract(job.payload,'$.binding'),'')
+			AND g.last_error='missing-oauth-secret'
+		))`;
 	}
 
 	armAlarm(): void {
@@ -3101,15 +3226,15 @@ export class AccountDO extends DurableObject<Env> {
 					this.broadcast();
 				return true;
 			}
-			case "google-cal-push":
-				if (
-					await runGoogleCalPush(
-						this.googleDeps(),
-						payload as { collectionId: string; uid: string; seq: number; deleted: boolean },
-					)
-				)
-					this.broadcast();
+			case "google-cal-push": {
+				const result = await runGoogleCalPush(
+					this.googleDeps(),
+					payload as { collectionId: string; uid: string; seq: number; deleted: boolean },
+				);
+				if (result === "reconnect") return Date.now();
+				if (result) this.broadcast();
 				return true;
+			}
 			case "cal-sync-apply": {
 				if (this.mode()) return true;
 				const store = this.store;
@@ -3205,7 +3330,7 @@ export class AccountDO extends DurableObject<Env> {
 		const now = Date.now();
 		store.run("UPDATE job SET state = 'pending' WHERE state = 'running' AND lease_until < ?", now);
 		const oldest = store.one<{ d: number | null }>(
-			"SELECT MIN(due_at) AS d FROM job WHERE state = 'pending'",
+			`SELECT MIN(due_at) AS d FROM job WHERE state = 'pending' ${this.jobFilter(null)}`,
 		)?.d;
 		// Fewest re-enqueues first, so a receipt that keeps failing never starves newer ones. After
 		// RECEIPT_MAX_SWEEPS it is marked failed and alerted once.
@@ -3775,6 +3900,30 @@ export class AccountDO extends DurableObject<Env> {
 		return Math.max(0, newest - REDRIVE_MARGIN_MS);
 	}
 
+	// An R2 receipt written before a failed ledger commit can survive a
+	// successful retry. Identical bytes do not prove a retry, so hold for
+	// review instead of deleting either object or reviving mail automatically.
+	private matchesDeletedDelivery(r: ReceiptRecord) {
+		return (
+			r.forwardTo === null &&
+			this.store.one(
+				`SELECT 1 AS found FROM receipt r JOIN tombstone t ON t.receipt_id = r.id
+			 WHERE r.status = 'stored' AND r.received_at > ? AND r.received_at <= ?
+			 AND r.mail_from = ? AND r.rcpt_to = ? AND r.source = ? AND r.auth_results IS ?
+			 AND r.forward_to IS NULL AND r.size = ? AND r.sha256 = ?
+			 AND t.type = 'Email' AND t.id = r.email_id LIMIT 1`,
+				r.receivedAt,
+				r.receivedAt + REDRIVE_MARGIN_MS,
+				r.mailFrom,
+				r.rcptTo,
+				r.source,
+				r.authResults,
+				r.size,
+				r.sha256,
+			)
+		);
+	}
+
 	/**
 	 * Re-drives receipts in R2 that the restored state doesn't know at all: no ledger row and no
 	 * tombstone. Receipt ids are ULIDs, so listing starts at `from` (a time).
@@ -3801,15 +3950,30 @@ export class AccountDO extends DurableObject<Env> {
 					| ReceiptRecord
 					| undefined;
 				if (!record || record.accountId !== this.env.ACCOUNT_ID) continue;
-				this.writeReceipt(record);
 				const raw = await this.env.BLOBS.get(rawKey(id));
-				if (!raw) {
+				const bytes = raw && new Uint8Array(await raw.arrayBuffer());
+				if (
+					bytes &&
+					record.receiptId === id &&
+					record.rawKey === rawKey(id) &&
+					bytes.length === record.size &&
+					this.matchesDeletedDelivery(record) &&
+					(await sha256Hex(bytes)) === record.sha256 &&
+					!store.one("SELECT 1 AS x FROM receipt WHERE id = ?", id)
+				) {
+					store.tx(() => {
+						this.insertReceipt(store, record);
+						this.markFailed(id, DELETED_RETRY_HOLD);
+					});
+					continue;
+				}
+				this.writeReceipt(record);
+				if (!bytes) {
 					this.markFailed(id, "raw message missing at restore");
 				} else {
 					try {
-						const bytes = new Uint8Array(await raw.arrayBuffer());
 						const hash = await contentHash(bytes);
-						const parsed = parseEmail(bytes);
+						const parsed = parseInbound(bytes);
 						this.ingestParsed(id, parsed, hash, loginLinks(bytes, parsed));
 					} catch (e) {
 						if (!(e instanceof MailcoreError)) throw e;
@@ -4029,11 +4193,9 @@ export class AccountDO extends DurableObject<Env> {
 			}[];
 		};
 		const mirrored = new Map(
-			this.store
-				.all<{ google_calendar_id: string; collection_id: string }>(
-					"SELECT google_calendar_id, collection_id FROM google_cal_sync",
-				)
-				.map((r) => [r.google_calendar_id, r.collection_id]),
+			listGoogleSyncs(this.store)
+				.filter((r) => r.googleCalendarId !== "primary" || r.accountId === accountId)
+				.map((r) => [r.googleCalendarId, r.collectionId]),
 		);
 		return (body.items ?? [])
 			.filter((c) => typeof c.id === "string" && c.id)
@@ -4048,7 +4210,8 @@ export class AccountDO extends DurableObject<Env> {
 						accountId,
 					),
 				color: typeof c.backgroundColor === "string" ? c.backgroundColor : null,
-				collectionId: mirrored.get(c.id as string) ?? null,
+				collectionId:
+					mirrored.get(c.id as string) ?? (c.primary ? mirrored.get("primary") : null) ?? null,
 			}));
 	}
 
@@ -4347,7 +4510,7 @@ export class AccountDO extends DurableObject<Env> {
 			splits,
 			splitsVersion: splitsVersion(splits),
 			aiEnabled: this.aiEnabled(),
-			aiAvailable: String(this.env.SEMANTIC_AI_ENABLED) === "true",
+			aiAvailable: hostedProcessingAvailable(this.env),
 			hostedSettingId:
 				(findObjects(this.store, "Setting", "key", HOSTED_PROCESSING_KEY)[0]?.id as
 					| string

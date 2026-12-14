@@ -12,6 +12,7 @@ import {
 	googleEventToVEvent,
 	icalToGoogleEvent,
 	noteAccount,
+	pushExceptions,
 	runGoogleCalPull,
 	runGoogleCalPush,
 } from "../src/dav/google-sync";
@@ -34,13 +35,14 @@ import {
 	destroyRule,
 	listAccounts,
 	listRules,
+	listSyncCalendars,
 	previewRule,
 	removeAccount,
 	saveAccount,
 	syncRuleMethods,
 	updateRule,
 } from "../src/jmap/calendar-sync";
-import { upsertGoogleSync } from "../src/jmap/google-calendar";
+import { triggerGoogleResync, upsertGoogleSync } from "../src/jmap/google-calendar";
 import { accessHeaders } from "./helpers";
 
 const ME = ["alex@household.test"];
@@ -591,6 +593,201 @@ describe("CalendarSyncRule methods", () => {
 			expect(occurrences(dav, home)).toHaveLength(0);
 			expect(listRules(store)).toHaveLength(0);
 		});
+	});
+});
+
+describe("Google calendar identity and local time", () => {
+	it("keeps two connected primary calendars separate and pushes in each calendar's zone", () =>
+		inStore(async (store, dav) => {
+			for (const [name, timeZone, offset] of [
+				["one", "Europe/London", "+00:00"],
+				["two", "Asia/Kathmandu", "+05:45"],
+			] as const) {
+				const email = `${name}@example.test`;
+				const accountId = saveAccount(store, email, "fake", NOW);
+				store.tx(() =>
+					store.run("UPDATE cal_account SET google_can_write=1 WHERE id=?", accountId),
+				);
+				const config = { accountId, googleCalendarId: "primary", mode: "two-way" as const };
+				const mirror = upsertGoogleSync(store, ME, config);
+				expect(mirror.googleCalendarId).toBe("primary");
+				expect(() => upsertGoogleSync(store, ME, { ...config, calendarSlug: "duplicate" })).toThrow(
+					/already linked/,
+				);
+				expect(() =>
+					upsertGoogleSync(store, ME, {
+						...config,
+						calendarSlug: "explicit",
+						googleCalendarId: email,
+					}),
+				).toThrow(/already linked/);
+				const pushed: unknown[] = [];
+				const fetcher: Fetcher = async (url, init) => {
+					if (url.includes("oauth2")) return Response.json({ access_token: "t", expires_in: 3600 });
+					expect(url).toContain("/calendars/primary/events?");
+					if (init.method === "POST") {
+						const body = JSON.parse(String(init.body));
+						pushed.push(body);
+						return Response.json({ id: body.id, etag: "rev1" });
+					}
+					return Response.json({ timeZone, items: [], nextSyncToken: "n" });
+				};
+				const deps = {
+					store,
+					fetcher,
+					addresses: ME,
+					oauthRaw: undefined,
+					oauthFor: async (id: string) => {
+						expect(id).toBe(accountId);
+						return { clientId: "c", clientSecret: "s", refreshToken: "r" };
+					},
+				};
+				const latest = (kind: string) =>
+					JSON.parse(
+						store.one<{ payload: string }>(
+							"SELECT payload FROM job WHERE kind=? ORDER BY id DESC LIMIT 1",
+							kind,
+						)?.payload ?? "{}",
+					);
+				await runGoogleCalPull(deps, latest("google-cal-pull"), NOW);
+				expect(
+					dav.handle({
+						method: "PUT",
+						path: `${mirror.calendarHref}event.ics`,
+						headers: { "content-type": "text/calendar" },
+						body: event(name, "20261209T100000", "20261209T110000"),
+					}).status,
+				).toBe(201);
+				await runGoogleCalPush(deps, latest("google-cal-push"), NOW);
+				expect(pushed).toMatchObject([
+					{
+						start: { dateTime: `2026-12-09T10:00:00${offset}`, timeZone },
+						end: { dateTime: `2026-12-09T11:00:00${offset}`, timeZone },
+					},
+				]);
+			}
+			expect(listSyncCalendars(store).filter((c) => c.googleCalendarId === "primary")).toHaveLength(
+				2,
+			);
+		}));
+
+	it("holds a missing-token write across alarms and only resumes the same mirror", async () => {
+		const stub = namedStub(env, `cal-hold-${crypto.randomUUID()}`);
+		await stub.jmap({ using: [], methodCalls: [] }, { kind: "owner" });
+		await runInDurableObject(stub, async (instance, state) => {
+			const store = new Store(state.storage, "alex", "owner");
+			const dav = new DavHandler(store, "alex", ME);
+			const email = "reconnect@example.test";
+			const accountId = saveAccount(store, email, "sealed", NOW);
+			store.tx(() => {
+				store.run("DELETE FROM cal_account_token WHERE account_id=?", accountId);
+				store.run("UPDATE cal_account SET google_can_write=1 WHERE id=?", accountId);
+			});
+			const config = {
+				accountId,
+				googleCalendarId: "primary",
+				mode: "two-way" as const,
+				calendarSlug: "held",
+			};
+			const mirror = upsertGoogleSync(store, ME, config);
+			store.run("DELETE FROM job");
+			expect(
+				dav.handle({
+					method: "PUT",
+					path: `${mirror.calendarHref}event.ics`,
+					headers: { "content-type": "text/calendar" },
+					body: event("held", "20261209T090000Z", "20261209T100000Z"),
+				}).status,
+			).toBe(201);
+			const job = () =>
+				store.one<{ payload: string; state: string; attempts: number }>(
+					"SELECT payload,state,attempts FROM job WHERE kind='google-cal-push'",
+				);
+			const payload = JSON.parse(job()?.payload ?? "{}");
+			store.run("UPDATE job SET due_at=0 WHERE kind='google-cal-push'");
+			await instance.alarm();
+			expect(job()).toMatchObject({ state: "pending", attempts: 0 });
+			expect(listAccounts(store)[0]).toMatchObject({
+				state: "reconnect",
+				lastError: "missing-oauth-secret",
+			});
+			const attempts = store.one("SELECT last_attempt_at FROM google_cal_sync");
+			await instance.alarm();
+			expect(store.one("SELECT last_attempt_at FROM google_cal_sync")).toEqual(attempts);
+			expect(JSON.parse(job()?.payload ?? "{}")).toEqual(payload);
+			expect(saveAccount(store, email, "new", NOW)).toBe(accountId);
+			triggerGoogleResync(store, mirror.collectionId);
+			const calls: string[] = [];
+			const fetcher: Fetcher = async (url, init) => {
+				if (url.includes("oauth2")) return Response.json({ access_token: "t", expires_in: 3600 });
+				calls.push(init.method ?? "GET");
+				return Response.json({ id: "event", etag: "first" });
+			};
+			const deps = {
+				store,
+				addresses: ME,
+				fetcher,
+				oauthRaw: undefined,
+				oauthFor: async (id: string) => {
+					expect(id).toBe(accountId);
+					return { clientId: "c", clientSecret: "s", refreshToken: "r" };
+				},
+			};
+			await runGoogleCalPush(deps, payload, NOW);
+			expect(calls).toEqual(["POST"]);
+			expect(store.one("SELECT last_pushed_seq FROM google_cal_item")).toMatchObject({
+				last_pushed_seq: payload.seq,
+			});
+			const other = saveAccount(store, "other@example.test", "fake", NOW);
+			store.tx(() => store.run("UPDATE cal_account SET google_can_write=1 WHERE id=?", other));
+			upsertGoogleSync(store, ME, { ...config, accountId: other });
+			await runGoogleCalPush(deps, payload, NOW);
+			expect(calls).toEqual(["POST"]);
+		});
+	});
+
+	it("never guesses an offset for an unknown zone or a nonexistent wall time", () => {
+		const floating = event("id", "20261209T090000", "20261209T100000");
+		expect(() => icalToGoogleEvent(floating)).toThrow("google-calendar-time-zone-missing");
+		expect(() => icalToGoogleEvent(floating, "Invalid/Zone")).toThrow(
+			"google-calendar-invalid-local-time",
+		);
+		expect(() =>
+			icalToGoogleEvent(event("gap", "20260329T013000", "20260329T023000"), "Europe/London"),
+		).toThrow("google-calendar-invalid-local-time");
+		expect(
+			icalToGoogleEvent(event("id", "20261209T090000Z", "20261209T100000Z"), "Europe/London"),
+		).toMatchObject({ start: { timeZone: "UTC", dateTime: "2026-12-09T09:00:00Z" } });
+	});
+
+	it("uses the calendar zone for both the original occurrence and its new time", async () => {
+		const ics = event("id", "20260709T100000", "20260709T110000", [
+			"RECURRENCE-ID:20260709T090000",
+		]);
+		const calls: string[] = [];
+		await pushExceptions(
+			ics,
+			"https://example.test/events/master",
+			async (url, init) => {
+				calls.push(init.method ?? "GET");
+				if (init.method === "GET") {
+					expect(new URL(url).searchParams.get("originalStart")).toBe("2026-07-09T09:00:00+01:00");
+					return Response.json({
+						items: [
+							{ id: "occ", etag: "e", originalStartTime: { dateTime: "2026-07-09T08:00:00Z" } },
+						],
+					});
+				}
+				expect(JSON.parse(String(init.body))).toMatchObject({
+					start: { dateTime: "2026-07-09T10:00:00+01:00", timeZone: "Europe/London" },
+				});
+				return Response.json({});
+			},
+			{},
+			() => true,
+			"Europe/London",
+		);
+		expect(calls).toEqual(["GET", "PATCH"]);
 	});
 });
 

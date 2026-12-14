@@ -64,6 +64,7 @@ import {
 } from "./xml";
 
 export interface DavRequest {
+	protocols?: readonly string[] | undefined;
 	method: string;
 	/** Decoded path, starting with /dav/. */
 	path: string;
@@ -399,7 +400,10 @@ export class DavHandler {
 		return { type: "unknown" };
 	}
 
+	private protocols: readonly string[] | undefined;
+
 	handle(req: DavRequest): DavResponse {
+		this.protocols = req.protocols;
 		this.ensureDefaults();
 		try {
 			const target = this.resolve(req.path);
@@ -574,6 +578,11 @@ export class DavHandler {
 		const ok: string[] = [];
 		const missing: string[] = [];
 		for (const k of wanted ?? Object.keys(values).filter((k) => values[k] !== null)) {
+			// Filter before rendering either propstat, including explicit requests and allprop.
+			if (this.protocols) {
+				if (!this.protocols.includes("caldav") && k.startsWith("{" + NS.CALDAV + "}")) continue;
+				if (!this.protocols.includes("carddav") && k.startsWith("{" + NS.CARDDAV + "}")) continue;
+			}
 			const v = k in values ? values[k] : extra(k);
 			if (v === undefined || v === null) missing.push(tag(k, null));
 			else ok.push(tag(k, v));

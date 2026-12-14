@@ -3,7 +3,7 @@
 // Matches inbound Delivery Status Notifications against recent outbound submissions, updates
 // `recipient_status`, and surfaces bounces in the Inbox as high-importance notices.
 import { insertEmail, mailboxByRole } from "../jmap/mail";
-import { type ParsedEmail, parseEmail } from "../mailcore";
+import { type ParsedEmail, parseEmail, partBytes } from "../mailcore";
 import { IMPORTANT, recordTriage } from "../triage";
 import { RULES_VERSION } from "../triage/rules";
 import { writeBlob } from "./blobs";
@@ -16,9 +16,46 @@ const BOUNCE_SUBJECT =
 	/\b(?:undelivered\s+mail|delivery\s+status\s+notification\s*\(?failure\)?|mail\s+delivery\s+failed|delivery\s+(?:incomplete|failure|failed|has\s+failed)|returned\s+mail|address\s+not\s+found|message\s+not\s+delivered|permanent\s+failure)\b/i;
 
 const FINAL_RCPT =
-	/(?:final-recipient|original-recipient)\s*:\s*(?:rfc822\s*;\s*)?([^\s<>]+@[^\s<>]+)/gi;
-const DIAGNOSTIC = /diagnostic-code\s*:\s*(?:smtp\s*;\s*)?([^\r\n]{3,200})/i;
-const ANGLE_ADDR = /[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,128}\.[A-Za-z]{2,24}/g;
+	/^Final-Recipient:[ \t]*(?:rfc822[ \t]*;[ \t]*)?<?([^\s@<>;]+@[^\s@<>;]+)>?[ \t]*$/im;
+const DIAGNOSTIC = /^Diagnostic-Code:[ \t]*(?:smtp[ \t]*;[ \t]*)?([^\r\n]{3,200})/im;
+type InboundMail = ParsedEmail & { deliveryStatus?: string };
+
+/** Keep machine-readable delivery status separate from human text and returned mail. */
+export function parseInbound(raw: Uint8Array): InboundMail {
+	const parsed: InboundMail = parseEmail(raw);
+	const root = parsed.parts[0];
+	if (root?.type !== "multipart/report") return parsed;
+	const status = parsed.parts.find(
+		(p) => p.parentId === root.partId && p.type === "message/delivery-status",
+	);
+	if (status && status.size <= 65536 && status.end - status.bodyStart <= 98304) {
+		try {
+			parsed.deliveryStatus = new TextDecoder().decode(partBytes(raw, status.partId));
+		} catch {
+			// An unreadable status report must not prevent delivery of the notice itself.
+		}
+	}
+	return parsed;
+}
+
+export function failedRecipients(parsed: InboundMail): Map<string, string> {
+	const failures = new Map<string, string>();
+	const report = parsed.parts[0]?.type === "multipart/report";
+	const text = report ? parsed.deliveryStatus : parsed.searchText?.slice(0, 8192);
+	if (!text) return failures;
+	for (const block of text.replace(/\r\n?/g, "\n").split(/\n[ \t]*\n/)) {
+		const action = /^Action:[ \t]*(\S+)/im.exec(block)?.[1]?.toLowerCase();
+		if ((report || action) && action !== "failed") continue;
+		if (/^Status:[ \t]*[24]\./im.test(block)) continue;
+		const recipient = FINAL_RCPT.exec(block)?.[1]?.toLowerCase();
+		if (!recipient || recipient.length > 254) continue;
+		const diagnostic = DIAGNOSTIC.exec(block)?.[1]?.trim();
+		if (!report && !action && !/^5\d\d\b/.test(diagnostic ?? "")) continue;
+		failures.set(recipient, (diagnostic || parsed.subject || "Delivery failed").slice(0, 200));
+		if (failures.size >= 100) break;
+	}
+	return failures;
+}
 
 export interface BounceMatch {
 	matched: boolean;
@@ -52,43 +89,31 @@ export function applyInboundBounce(
 	if (!isBounceMessage(parsed, mailFrom)) {
 		return { matched: false, submissionIds: [], recipients: [], detail: "" };
 	}
-	const text = `${parsed.subject ?? ""}\n${(parsed.searchText || parsed.preview || "").slice(0, 8192)}`;
-	const candidateAddrs = new Set<string>();
-	for (const m of text.matchAll(FINAL_RCPT)) {
-		if (m[1]) candidateAddrs.add(m[1].toLowerCase().replace(/[>,.;:]+$/, ""));
-	}
-	if (candidateAddrs.size === 0) {
-		for (const m of text.matchAll(ANGLE_ADDR)) {
-			candidateAddrs.add(m[0].toLowerCase());
-		}
-	}
-	if (candidateAddrs.size === 0) {
-		return { matched: false, submissionIds: [], recipients: [], detail: "" };
-	}
-
-	const diagMatch = DIAGNOSTIC.exec(text);
-	const detail = (diagMatch?.[1]?.trim() || parsed.subject || "Delivery failed").slice(0, 200);
+	const failures = failedRecipients(parsed);
+	let detail = "";
 	const since = now - BOUNCE_WINDOW_MS;
 
 	const matchedSubs = new Set<string>();
 	const matchedRcpts = new Set<string>();
-	for (const addr of candidateAddrs) {
-		const row = store.one<{ submission_id: string; rcpt: string }>(
+	for (const [addr, reason] of failures) {
+		const matches = store.all<{ submission_id: string; rcpt: string }>(
 			`SELECT r.submission_id, r.rcpt
 			 FROM recipient_status r
 			 JOIN outbox o ON o.id = r.submission_id
-			 WHERE lower(r.rcpt) = ?
+			 WHERE r.rcpt = ? COLLATE NOCASE
 			   AND r.updated_at >= ?
-			   AND r.state IN ('pending', 'accepted', 'deferred', 'delivered')
-			 ORDER BY r.updated_at DESC
-			 LIMIT 1`,
+			   AND r.state IN ('pending', 'accepted', 'deferred')
+			 LIMIT 2`,
 			addr,
 			since,
 		);
-		if (!row) continue;
+		// An address alone cannot choose between two recent submissions.
+		if (matches.length !== 1) continue;
+		const row = matches[0]!;
+		detail ||= reason;
 		store.run(
 			"UPDATE recipient_status SET state = 'bounced', smtp_reply = ?, updated_at = ? WHERE submission_id = ? AND rcpt = ?",
-			detail,
+			reason,
 			now,
 			row.submission_id,
 			row.rcpt,

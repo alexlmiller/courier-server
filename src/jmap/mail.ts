@@ -85,6 +85,7 @@ export interface MailContext {
 	domain: string;
 	/** Bundle ids a PushDevice may register (APNS_BUNDLE_IDS). Empty allows any well-formed id. */
 	apnsBundleIds?: string[];
+	requireEncryptedPush?: boolean;
 	/** The OAuth grant of a device caller, recorded on the PushDevices it creates. */
 	grantId?: string | null;
 	/** Set by the household router, never by arguments in a JMAP request. */
