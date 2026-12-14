@@ -115,8 +115,8 @@ check. Repeat with a second member before moving the household.
   Check project [quota](https://developers.google.com/workspace/gmail/api/guides/quotas)
   before large imports. Transient failures retry with backoff.
 - **Google Takeout** accepts an extracted Gmail MBOX with
-  [label headers](https://support.google.com/mail/answer/10016932?hl=en). The
-  browser reads the file incrementally and uploads one message at a time.
+  [label headers](https://support.google.com/mail/answer/10016932?hl=en). Only English system labels map to Gmail folders and flags.
+  Use the Gmail connection for other languages. The browser reads the file incrementally and uploads one message at a time.
   Keep the tab open. Select the same file to resume. Inspect the reported
   message if the import stops. The reader expects dated `From ` envelope lines.
   Both paths skip messages over 12 MiB raw. Compare the local counts with

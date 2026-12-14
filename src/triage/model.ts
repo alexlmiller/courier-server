@@ -2,8 +2,10 @@
 // On-server logistic triage models (docs/extensions/triage.md): zero-dependency
 // TypeScript binary importance model and 8-class multinomial category model over 2^14 hashed
 // features, trained with deterministic mini-batch SGD + L2 regularization.
+
 import type { ParsedEmail } from "../mailcore";
 import { domainOf, isBulk, isRoleSender } from "../push/policy";
+import { mailWords } from "../util/mail-words";
 import {
 	CATEGORIES,
 	type Category,
@@ -227,12 +229,12 @@ function rateBucket(num: number, den: number): string {
 
 /** Tokenizes a subject: lowercased, digit runs collapsed to `#`, capped at 32 tokens. */
 export function subjectTokens(subject: string): string[] {
-	return subject
-		.toLowerCase()
-		.replace(/\d+/g, "#")
-		.split(/[^a-z0-9#]+/)
-		.filter((t) => t.length > 0)
-		.slice(0, 32);
+	const tokens: string[] = [];
+	for (const word of mailWords(subject, true)) {
+		tokens.push(word);
+		if (tokens.length === 32) break;
+	}
+	return tokens;
 }
 
 /**

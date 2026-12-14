@@ -1,7 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { createExecutionContext, env, reset, waitOnExecutionContext } from "cloudflare:test";
+import {
+	createExecutionContext,
+	env,
+	reset,
+	runInDurableObject,
+	waitOnExecutionContext,
+} from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { rawKey, receiptBlobId, receiptKey, writeBlob } from "../src/account/blobs";
+import { trainingSamples } from "../src/account/hybrid-train";
+import { Store } from "../src/account/store";
 import { accountStub, namedStub } from "../src/account/stub";
 import { latestCheckpoint } from "../src/backup/checkpoint";
 import { RETENTION_MS } from "../src/backup/retention";
@@ -221,6 +229,14 @@ describe("Household mail delivery", () => {
 		expect((await lee.onlyMessage("family")).keywords.$seen).toBeUndefined();
 		expect((await lee.flag("family", shared.id, "$seen"))[1].updated).toHaveProperty(shared.id);
 		expect((await lee.onlyMessage("family")).keywords.$seen).toBe(true);
+		await runInDurableObject(
+			accountStub(await mailbox(env, "family")),
+			async (_instance, state) => {
+				const store = new Store(state.storage, "family");
+				expect(store.meta("spam_bayes_ham")).toBe("1");
+				expect(trainingSamples(store, Date.now())).toHaveLength(1);
+			},
+		);
 		expect((await lee.flag("lee", other.id, "$flagged"))[1].updated).toHaveProperty(other.id);
 		expect((await lee.onlyMessage("lee")).keywords).toMatchObject({ $flagged: true });
 		expect((await lee.onlyMessage("lee")).keywords.$seen).toBeUndefined();

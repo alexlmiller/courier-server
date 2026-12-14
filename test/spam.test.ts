@@ -1,11 +1,13 @@
 import { env, runInDurableObject } from "cloudflare:test";
 import { exports } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
+import { extractSpamTokens } from "../src/account/spam-bayes";
 import { Store } from "../src/account/store";
 import { namedStub } from "../src/account/stub";
 import { acceptMessage } from "../src/ingest/accept";
 import { expireJunk, ingestVerdict, spamScore } from "../src/jmap/spam";
 import { parseEmail } from "../src/mailcore";
+import { subjectTokens } from "../src/triage/model";
 import { type Authenticator, addPasskey } from "./helpers";
 
 type Responses = [string, Record<string, unknown>, string][];
@@ -784,6 +786,34 @@ describe("spam v2: heuristics, domain auto-learning and Naive Bayes", () => {
 		expect(spamScore(legit).score).toBe(0);
 	});
 
+	it.each(["gmx.de", "yahoo.co.jp", "orange.fr", "wp.pl", "naver.com"])(
+		"keeps %s open after three abusive senders",
+		async (domain) => {
+			const b = await boxes();
+			const update: Record<string, unknown> = {};
+			for (const sender of ["a", "b", "c"]) {
+				const id = await deliver(sender + "@" + domain);
+				update[id] = { mailboxIds: { [b.junk as string]: true } };
+			}
+			await jmap([["Email/set", { accountId: "alex", update }, "spam"]]);
+			expect(await rules("a@" + domain)).toHaveLength(1);
+			expect(await rules("@" + domain)).toEqual([]);
+		},
+	);
+	it("retains non-English words and uses bounded overlapping CJK pairs", () => {
+		const subject = "Grüße Renée ПРИВЕТ مرحبا 東京駅到着";
+		const words = ["grüße", "renée", "привет", "مرحبا", "東京", "京駅", "駅到", "到着"];
+		expect(subjectTokens(subject)).toEqual(words);
+		expect(subjectTokens("東京駅".repeat(1000))).toHaveLength(32);
+		const tokens = extractSpamTokens({
+			from: null,
+			replyTo: null,
+			subject,
+			preview: "",
+			headers: [],
+		});
+		expect(tokens).toEqual(expect.arrayContaining(words.map((word) => "s:" + word)));
+	});
 	it("auto-promotes a non-shared domain to learned junk after 3 distinct senders and clears it on rescue", async () => {
 		const b = await boxes();
 		const m1 = await deliver("promo1@rotator-spam.example");

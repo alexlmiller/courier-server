@@ -56,8 +56,9 @@ WITH recent AS (
 )
 SELECT e.id,e.thread_id,e.receipt_id,e.imported_by,c.verdict AS correction,
  COALESCE(c.at,e.received_at) AS evidence_at,
- EXISTS(SELECT 1 FROM triage_signal t WHERE t.email_id=e.id AND t.kind IN ('seen','replied')
-        AND t.actor IS NOT NULL AND t.actor NOT LIKE 'agent:%') AS read,
+ (EXISTS(SELECT 1 FROM shared_email_state s WHERE s.email_id=e.id AND s.opened=1)
+ OR EXISTS(SELECT 1 FROM triage_signal t WHERE t.email_id=e.id AND t.kind IN ('seen','replied')
+        AND t.actor IS NOT NULL AND t.actor NOT LIKE 'agent:%')) AS read,
  EXISTS(SELECT 1 FROM email_keyword k WHERE k.email_id=e.id AND k.keyword='$flagged') AS flagged,
  EXISTS(SELECT 1 FROM triage_signal t WHERE t.email_id=e.id AND t.kind='flagged'
         AND t.actor IS NOT NULL AND t.actor NOT LIKE 'agent:%') AS starred,

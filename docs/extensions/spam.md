@@ -41,7 +41,7 @@ On `Email/set` update:
   non-shared, non-own domain are marked junk (with no rescues or contacts on that domain), the
   server also learns a `@domain` `junk` rule; rescuing any message from that domain deletes a
   learned `@domain` `junk` rule. First human `$seen` on a non-junk email samples ham tokens for
-  Naive Bayes.
+  Naive Bayes. In shared inboxes, only the first human read of a delivery counts.
 
 Ingest files junk in Junk with `$junk`. Junk isn't triaged and never alerts. An alert or an
 incoming invitation (iMIP) whose email was moved to Junk or marked `$junk` before its job ran is

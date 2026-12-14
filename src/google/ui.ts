@@ -39,7 +39,7 @@ export const CONTENT = `
 </section>
 <section class="panel takeout">
 <h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>Google Takeout</h2>
-<p id="file-help">Import a Gmail MBOX file without a Google Cloud project. Keep this tab open.</p>
+<p id="file-help">Import a Gmail MBOX file without a Google Cloud project. Only English system labels map to folders and flags. For other languages, use the Gmail connection. Keep this tab open.</p>
 <div class="controls"><input id="file" type="file" aria-label="Gmail MBOX file" aria-describedby="file-help">
 <button class="btn pri" id="start" disabled>Import file</button>
 <button class="btn" id="stop" hidden>Pause after message</button></div>

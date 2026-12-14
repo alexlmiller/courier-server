@@ -16,6 +16,7 @@ import {
 	initialKeywords,
 	memberCounts,
 	projectMember,
+	seenByAnyone,
 	splitMemberUpdate,
 	viewingMember,
 	visibleMailbox,
@@ -67,7 +68,13 @@ import {
 	type SetError,
 	sortArgs,
 } from "./protocol";
-import { junkBefore, noteJunkChange, ownAddresses, sampleHamOnRead } from "./spam";
+import {
+	junkBefore,
+	noteJunkChange,
+	ownAddresses,
+	sampleHamOnRead,
+	sampleSharedRead,
+} from "./spam";
 
 export interface MailContext {
 	triageUsing?: boolean;
@@ -2437,9 +2444,12 @@ export async function emailSet(ctx: MailContext, args: Args): Promise<Args> {
 				IMPORTANT,
 			);
 			const before = captureEmailSnapshot(store, id);
+			const canSampleShared = store.policy.shared && !junk.junk && !seenByAnyone(store, id);
 			const err = applyEmailUpdate(store, id, patch, ctx.scheduled);
+			if (canSampleShared && (!err || err === "personal") && seenByAnyone(store, id))
+				sampleSharedRead(store, id);
 			if (err === "personal") {
-				// Member state never changes the shared classification, ReplyOwed or spam training.
+				// Personal flags never change the common classification or ReplyOwed.
 				updated[id] = null;
 				continue;
 			}
@@ -2451,7 +2461,7 @@ export async function emailSet(ctx: MailContext, args: Args): Promise<Args> {
 				const changed = noteJunkChange(store, id, junk, senders);
 				if (changed) projectMember(store, id, changed);
 				updated[id] = changed;
-				if (before) sampleHamOnRead(store, id, before.seen, junk.junk);
+				if (before && !store.policy.shared) sampleHamOnRead(store, id, before.seen, junk.junk);
 				// Only a mailbox change can archive; a keyword change leaves ReplyOwed alone.
 				const moved = Object.keys(patch).some(
 					(k) => k === "mailboxIds" || k.startsWith("mailboxIds/"),

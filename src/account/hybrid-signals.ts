@@ -2,6 +2,7 @@
 import type { ParsedEmail } from "../mailcore";
 import { isBulk, isRoleSender } from "../push/policy";
 import { registrableDomain as domain } from "../triage/model";
+import { CONSUMER_DOMAINS } from "../util/consumer-domains";
 import { type AuthOrigin, acceptedAuthResults, authenticatedFrom } from "./spam";
 
 // Persisted in this order. Changes need a new model version.
@@ -175,9 +176,7 @@ export function deliverySignals(
 		tier: rank(d),
 		subdomain: host(sender) !== d,
 		common: ["com", "net", "org", "edu", "gov", "io", "co"].includes(tld),
-		free: /^(gmail|yahoo|hotmail|outlook|live|icloud|aol|me|protonmail|proton|msn|googlemail)\.(com|net|me)$/.test(
-			d,
-		),
+		free: CONSUMER_DOMAINS.has(d),
 		domainLength: d.length,
 		dash: d.includes("-"),
 		domainDigit: /\d/.test(d),

@@ -8,6 +8,7 @@ import { learnSpamBayes, scoreSpamBayes } from "../account/spam-bayes";
 import type { Store } from "../account/store";
 import type { ParsedEmail } from "../mailcore";
 import { isContact } from "../push/policy";
+import { CONSUMER_DOMAINS } from "../util/consumer-domains";
 import { newId } from "../util/ids";
 import { destroyEmailRow, mailboxByRole } from "./mail";
 import { deleteObject, findObjects, type TypeDef, writeObject } from "./objects";
@@ -116,25 +117,7 @@ const NAME_ADDRESS = /[^\s<>"'(),;:@]+@([a-z0-9-]+(?:\.[a-z0-9-]+)+)/gi;
 
 /** Freemail & shared ESP domains: never auto-blocked at the `@domain` level. */
 const SHARED_DOMAINS = new Set([
-	"gmail.com",
-	"googlemail.com",
-	"yahoo.com",
-	"outlook.com",
-	"hotmail.com",
-	"live.com",
-	"icloud.com",
-	"me.com",
-	"mac.com",
-	"aol.com",
-	"proton.me",
-	"protonmail.com",
-	"pm.me",
-	"fastmail.com",
-	"hey.com",
-	"mail.ru",
-	"yandex.ru",
-	"qq.com",
-	"163.com",
+	...CONSUMER_DOMAINS,
 	"substack.com",
 	"mailchimp.com",
 	"sendgrid.net",
@@ -153,23 +136,6 @@ const SHARED_DOMAINS = new Set([
 	"apple.com",
 	"microsoft.com",
 	"amazon.com",
-]);
-
-const FREEMAIL_DOMAINS = new Set([
-	"gmail.com",
-	"googlemail.com",
-	"yahoo.com",
-	"outlook.com",
-	"hotmail.com",
-	"live.com",
-	"aol.com",
-	"icloud.com",
-	"proton.me",
-	"protonmail.com",
-	"mail.ru",
-	"yandex.ru",
-	"qq.com",
-	"163.com",
 ]);
 
 const HIGH_ABUSE_TLDS = new Set([
@@ -331,8 +297,8 @@ export function spamScore(parsed: ParsedEmail): { score: number; reasons: string
 		primaryDomain &&
 		replyToDomain &&
 		replyToDomain !== primaryDomain &&
-		!FREEMAIL_DOMAINS.has(primaryDomain) &&
-		FREEMAIL_DOMAINS.has(replyToDomain)
+		!CONSUMER_DOMAINS.has(primaryDomain) &&
+		CONSUMER_DOMAINS.has(replyToDomain)
 	) {
 		score += 2;
 		reasons.push(`freemail reply-to ${replyToDomain}`);
@@ -624,6 +590,10 @@ export function sampleHamOnRead(
 			emailId,
 		)?.n ?? 0;
 	if (seenCount > 1) return;
+	sampleHam(store, emailId);
+}
+
+function sampleHam(store: Store, emailId: string) {
 	const row = store.one<{ parsed: string }>("SELECT parsed FROM email WHERE id = ?", emailId);
 	if (!row) return;
 	let parsed: ParsedEmail | null = null;
@@ -633,6 +603,14 @@ export function sampleHamOnRead(
 		return;
 	}
 	learnSpamBayes(store, parsed, "ham");
+}
+
+// Only the first human opening of a delivered shared message is evidence.
+// A dismissal, a star or a second reader should never multiply its weight.
+export function sampleSharedRead(store: Store, id: string) {
+	if (!store.actor?.startsWith("member:") || isJunk(store, id)) return;
+	if (store.one("SELECT 1 FROM email WHERE id=? AND receipt_id IS NOT NULL", id))
+		sampleHam(store, id);
 }
 
 /** What mark_spam's `block` wrote (blockSenders). */

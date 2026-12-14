@@ -16,9 +16,10 @@ import {
 	localOf,
 	senderMatches,
 } from "../push/policy";
+import { CONSUMER_DOMAINS } from "../util/consumer-domains";
 import { detectLogin, type LoginDetection, type LoginLinkKind } from "./login";
 
-export const RULES_VERSION = 10;
+export const RULES_VERSION = 11;
 
 export type Importance = "high" | "normal" | "low";
 /** Built-in baseline categories; runtime splits may introduce additional slugs (`src/triage/splits.ts`). */
@@ -255,23 +256,6 @@ function isNewsletterSender(addr: string): boolean {
 		inDomainSet(dom, NEWSLETTER_DOMAINS)
 	);
 }
-
-/** Consumer mailbox providers whose non-bulk, non-relay mail is treated as from a person. */
-const CONSUMER_DOMAINS = new Set([
-	"gmail.com",
-	"googlemail.com",
-	"outlook.com",
-	"hotmail.com",
-	"live.com",
-	"yahoo.com",
-	"icloud.com",
-	"me.com",
-	"aol.com",
-	"proton.me",
-	"protonmail.com",
-	"hey.com",
-	"fastmail.com",
-]);
 
 function isConsumerHuman(addr: string | null, bulk: boolean): boolean {
 	if (!addr || bulk) return false;

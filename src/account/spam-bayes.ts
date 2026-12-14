@@ -3,6 +3,7 @@
 // Learns immediately from non-agent moves into/out of Junk and samples ham on first read of
 // non-junk mail. Pure TypeScript, O(tokens) SQLite lookup, never overrides contacts or notjunk.
 import type { ParsedEmail } from "../mailcore";
+import { mailWords } from "../util/mail-words";
 import { trustedAuthResults } from "./spam";
 import type { Store } from "./store";
 
@@ -85,28 +86,18 @@ function localOf(addr: string): string {
 
 function addWords(out: Set<string>, prefix: string, text: string, cap: number): void {
 	let added = 0;
-	// Bounded linear scan over ASCII/Latin word characters (no regex backtracking).
-	const s = text.slice(0, 2000).toLowerCase();
-	let start = -1;
-	for (let i = 0; i <= s.length && added < cap; i++) {
-		const code = i < s.length ? s.charCodeAt(i) : 0;
-		const ok = (code >= 97 && code <= 122) || (code >= 48 && code <= 57);
-		if (ok) {
-			if (start < 0) start = i;
-		} else if (start >= 0) {
-			const len = i - start;
-			if (len >= 3 && len <= 24) {
-				const w = s.slice(start, i);
-				// Collapse pure numbers so order/tracking numbers don't pollute vocabulary.
-				if (!STOPWORDS.has(w) && !/^\d+$/.test(w)) {
-					const tok = `${prefix}${w}`;
-					if (!out.has(tok)) {
-						out.add(tok);
-						added++;
-					}
-				}
-			}
-			start = -1;
+	for (const word of mailWords(text)) {
+		if (added >= cap) break;
+		if (
+			word.length > 24 ||
+			(word.length < 3 && !/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(word))
+		)
+			continue;
+		if (STOPWORDS.has(word) || /^[\p{N}#]+$/u.test(word)) continue;
+		const token = prefix + word;
+		if (!out.has(token)) {
+			out.add(token);
+			added++;
 		}
 	}
 }
