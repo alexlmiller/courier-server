@@ -138,6 +138,66 @@ describe("webmail compose", () => {
 		expect(back.mailboxIds).toEqual({ [drafts]: true });
 		await discard(client, second.id, drafts);
 	});
+	it("adopts a replacement before cleanup and rechecks both writes on mailbox changes", async () => {
+		const client = await testClient();
+		const drafts = (await mailboxes(client)).find((m) => m.role === "drafts")?.id ?? "";
+		const draft = content(me);
+		const first = await saveDraft(client, drafts, draft);
+		const call = client.call.bind(client);
+		let creates = 0,
+			destroys = 0,
+			checks = 0,
+			adopted = "";
+		client.call = async <T>(name: string, args: Record<string, unknown> = {}) => {
+			if (name === "EmailSubmission/query") checks++;
+			if (name === "Email/set") {
+				if (args.destroy) expect(adopted).toBeTruthy();
+				if ((args.destroy ? destroys++ : creates++) === 0)
+					throw Object.assign(new Error("Mail changed"), { type: "stateMismatch" });
+			}
+			return call<T>(name, args);
+		};
+		const next = await saveDraft(client, drafts, draft, first.id, (result) => {
+			adopted = result.id;
+		});
+		expect(adopted).toBe(next.id);
+		expect({ creates, destroys, checks }).toEqual({ creates: 2, destroys: 2, checks: 3 });
+		await expect(discard(client, first.id, drafts)).rejects.toThrow(/moved/);
+		await discard(client, next.id, drafts);
+	});
+	it("keeps the new id and refreshed attachment references if cleanup has an unknown outcome", async () => {
+		const client = await testClient();
+		const drafts = (await mailboxes(client)).find((m) => m.role === "drafts")?.id ?? "";
+		const draft = content(me);
+		const upload = await client.upload(new File(["Saved"], "saved.txt", { type: "text/plain" }));
+		draft.attachments = [{ ...upload, name: "saved.txt" }];
+		const first = await saveDraft(client, drafts, draft);
+		draft.attachments = first.files;
+		const call = client.call.bind(client);
+		let removals = 0,
+			latest = "";
+		client.call = async <T>(name: string, args: Record<string, unknown> = {}) => {
+			if (name === "Email/set" && args.destroy) {
+				removals++;
+				throw new Error("timeout");
+			}
+			return call<T>(name, args);
+		};
+		await expect(
+			saveDraft(client, drafts, draft, first.id, (result) => {
+				latest = result.id;
+				draft.attachments = result.files;
+			}),
+		).rejects.toThrow(/timeout/);
+		expect(removals).toBe(1);
+		expect(latest).toBeTruthy();
+		expect(latest).not.toBe(first.id);
+		expect(draft.attachments[0]?.blobId).not.toBe(first.files[0]?.blobId);
+		client.call = call;
+		await discard(client, first.id, drafts);
+		const next = await saveDraft(client, drafts, draft, latest);
+		expect((await message(client, next.id)).attachments?.[0]?.name).toBe("saved.txt");
+	});
 	it("keeps the previous draft when a replacement is refused", async () => {
 		const client = await testClient();
 		const drafts = (await mailboxes(client)).find((m) => m.role === "drafts")?.id ?? "";

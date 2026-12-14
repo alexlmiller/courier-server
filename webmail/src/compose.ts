@@ -235,12 +235,13 @@ export function compose({
 		const current = revision;
 		const draft = read();
 		status.textContent = "Saving…";
-		writing = saveDraft(client, drafts, draft, id)
-			.then((result) => {
-				id = result.id;
-				draft.attachments.forEach((file, i) => {
-					Object.assign(file, result.files[i]);
-				});
+		writing = saveDraft(client, drafts, draft, id, (result) => {
+			id = result.id;
+			draft.attachments.forEach((file, i) => {
+				Object.assign(file, result.files[i]);
+			});
+		})
+			.then(() => {
 				saved = current;
 				status.textContent = dirty() ? "" : "Saved";
 			})

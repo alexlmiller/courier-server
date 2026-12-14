@@ -199,42 +199,77 @@ export async function discard(client: Mail, id: string, draftsId: string) {
 	await remove(client, id, state);
 }
 
-export async function saveDraft(client: Mail, draftsId: string, draft: Draft, previous?: string) {
+type SavedDraft = { id: string; files: Attachment[] };
+
+// A state mismatch definitively rejected this one mutation. Recheck the old draft
+// before retrying. Never replay a request with an unknown outcome or a submission.
+async function retryDraftWrite<T>(
+	write: (state?: Awaited<ReturnType<typeof checkDraft>>) => Promise<T>,
+	client: Mail,
+	draftsId: string,
+	previous?: string,
+	initial?: Awaited<ReturnType<typeof checkDraft>>,
+): Promise<T> {
+	let checked = initial;
+	for (let attempt = 0; ; attempt++) {
+		try {
+			return await write(checked);
+		} catch (e) {
+			if (!previous || attempt >= 2 || (e as Failure)?.type !== "stateMismatch") throw e;
+			checked = await checkDraft(client, previous, draftsId);
+		}
+	}
+}
+
+export async function saveDraft(
+	client: Mail,
+	draftsId: string,
+	draft: Draft,
+	previous?: string,
+	adopt?: (saved: SavedDraft) => void,
+) {
 	const old = previous ? await checkDraft(client, previous, draftsId) : undefined;
 	const { identity, to, cc, bcc, subject, text, attachments, inReplyTo, references } = draft;
 	const domain = identity.email.split("@").at(-1);
-	const saved = await client.call<Result>("Email/set", {
-		ifInState: old?.state,
-		create: {
-			draft: {
-				...(client.draftEdits && previous ? { draftReplaces: previous } : {}),
-				...(client.sharedDraftKey
-					? {
-							messageId: [
-								`courier.${old?.sharedDraftKey ?? randomId()}.${randomId().slice(0, 12)}.${Date.now()}@${domain}`,
-							],
-						}
-					: {}),
-				mailboxIds: { [draftsId]: true },
-				keywords: { $seen: true, $draft: true },
-				from: [{ name: identity.name, email: identity.email }],
-				to,
-				cc,
-				bcc,
-				subject,
-				inReplyTo,
-				references,
-				textBody: [{ partId: "text", type: "text/plain" }],
-				bodyValues: { text: { value: text } },
-				attachments: attachments.map(({ blobId, name, type }) => ({
-					blobId,
-					name,
-					type,
-					disposition: "attachment",
-				})),
-			},
-		},
-	});
+	const saved = await retryDraftWrite(
+		(checked) =>
+			client.call<Result>("Email/set", {
+				ifInState: checked?.state,
+				create: {
+					draft: {
+						...(client.draftEdits && previous ? { draftReplaces: previous } : {}),
+						...(client.sharedDraftKey
+							? {
+									messageId: [
+										`courier.${checked?.sharedDraftKey ?? randomId()}.${randomId().slice(0, 12)}.${Date.now()}@${domain}`,
+									],
+								}
+							: {}),
+						mailboxIds: { [draftsId]: true },
+						keywords: { $seen: true, $draft: true },
+						from: [{ name: identity.name, email: identity.email }],
+						to,
+						cc,
+						bcc,
+						subject,
+						inReplyTo,
+						references,
+						textBody: [{ partId: "text", type: "text/plain" }],
+						bodyValues: { text: { value: text } },
+						attachments: attachments.map(({ blobId, name, type }) => ({
+							blobId,
+							name,
+							type,
+							disposition: "attachment",
+						})),
+					},
+				},
+			}),
+		client,
+		draftsId,
+		previous,
+		old,
+	);
 	const id = saved.created?.draft?.id;
 	if (!id)
 		throw new Error(
@@ -244,20 +279,32 @@ export async function saveDraft(client: Mail, draftsId: string, draft: Draft, pr
 		);
 	// Each MIME revision owns its part blobIds. Keep the new references before dropping
 	// the previous version, so a reopened draft with attachments can be edited again.
-	let files = attachments;
-	if (attachments.length) {
-		const { list } = await client.call<{ list: Email[] }>("Email/get", {
-			ids: [id],
-			properties: ["attachments"],
-		});
-		const parts = list[0]?.attachments;
-		if (parts?.length !== attachments.length)
-			throw new Error("Check the saved attachments in Drafts.");
-		files = parts;
+	const result = { id, files: attachments };
+	try {
+		if (attachments.length) {
+			const { list } = await client.call<{ list: Email[] }>("Email/get", {
+				ids: [id],
+				properties: ["attachments"],
+			});
+			const parts = list[0]?.attachments;
+			if (parts?.length !== attachments.length)
+				throw new Error("Check the saved attachments in Drafts.");
+			result.files = parts;
+		}
+	} finally {
+		// The create committed, even if checking the new attachments failed. Keep the
+		// previous MIME revision alive on that path so its blob IDs still work.
+		adopt?.(result);
 	}
 	// JMAP /set can succeed for a destroy and fail for a create in the same request.
-	if (previous) await remove(client, previous, saved.newState, id);
-	return { id, files };
+	if (previous && old)
+		await retryDraftWrite(
+			(checked) => remove(client, previous, checked?.state ?? saved.newState, id),
+			client,
+			draftsId,
+			previous,
+		);
+	return result;
 }
 
 export class UnknownSend extends Error {
