@@ -43,10 +43,10 @@ export function householdSession<
 		}
 	}
 	for (const b of h.boxes.slice(1)) {
-		if (!h.app) {
-			caps[ACTIVITY] = {};
-			caps[CAP_COLLABORATION] = {};
-		}
+		// Shared extensions are implemented for JMAP app passwords too. Never grant
+		// personal settings, notes or push enrollment through that credential.
+		caps[ACTIVITY] = {};
+		caps[CAP_COLLABORATION] = {};
 		accounts[b.id] = {
 			name: b.address,
 			isPersonal: false,
@@ -65,12 +65,8 @@ export function householdSession<
 				...(b.role === "read"
 					? {}
 					: { [CAP_OUTBOUND]: { senderAccess: true, sharedDraftKey: true } }),
-				...(!h.app
-					? {
-							[ACTIVITY]: { draftEdits: b.role !== "read" },
-							[CAP_COLLABORATION]: { memberId: h.principal, canPost: b.role !== "read" },
-						}
-					: {}),
+				[ACTIVITY]: { draftEdits: b.role !== "read" },
+				[CAP_COLLABORATION]: { memberId: h.principal, canPost: b.role !== "read" },
 			},
 		};
 	}
@@ -205,10 +201,6 @@ export async function multiRequest(env: Env, input: unknown, actor: Actor) {
 				reject("accountNotFound");
 				continue;
 			}
-			if (h.app && (name === "Activity/query" || name.startsWith("Collaboration/"))) {
-				reject("forbidden");
-				continue;
-			}
 			if (name === "Activity/query" && request.using.includes(ACTIVITY) && !mine) {
 				const after = args.after ?? 0;
 				if (typeof after !== "number" || !Number.isSafeInteger(after) || after < 0) {
@@ -257,7 +249,11 @@ export async function multiRequest(env: Env, input: unknown, actor: Actor) {
 				reject("forbidden");
 				continue;
 			}
-			if (h.app && !permits(name, mine ? "send" : b.role) && name !== "Core/echo") {
+			if (
+				h.app &&
+				((!permits(name, mine ? "send" : b.role) && name !== "Core/echo") ||
+					(mine && name.startsWith("Collaboration/")))
+			) {
 				reject("forbidden");
 				continue;
 			}

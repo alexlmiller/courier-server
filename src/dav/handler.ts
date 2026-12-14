@@ -578,10 +578,14 @@ export class DavHandler {
 		const ok: string[] = [];
 		const missing: string[] = [];
 		for (const k of wanted ?? Object.keys(values).filter((k) => values[k] !== null)) {
-			// Filter before rendering either propstat, including explicit requests and allprop.
-			if (this.protocols) {
-				if (!this.protocols.includes("caldav") && k.startsWith("{" + NS.CALDAV + "}")) continue;
-				if (!this.protocols.includes("carddav") && k.startsWith("{" + NS.CARDDAV + "}")) continue;
+			// Omit unsupported properties from allprop. An explicit query gets a 404 propstat.
+			if (
+				this.protocols &&
+				((!this.protocols.includes("caldav") && k.startsWith("{" + NS.CALDAV + "}")) ||
+					(!this.protocols.includes("carddav") && k.startsWith("{" + NS.CARDDAV + "}")))
+			) {
+				if (wanted) missing.push(tag(k, null));
+				continue;
 			}
 			const v = k in values ? values[k] : extra(k);
 			if (v === undefined || v === null) missing.push(tag(k, null));

@@ -155,7 +155,8 @@ username. Revoke the password there when you're done.
 Use HTTPS. JMAP accepts Basic or a Bearer app password. DAV accepts Basic. The client
 must support the protocol and authentication method. IMAP, POP and SMTP submission
 aren't available. Test create, edit, sync and delete on a second device before switching.
-JMAP clients need multi-account support for shared inboxes. Poll changes for shared mail.
+JMAP clients need multi-account support for shared inboxes. Use HTTPS for shared
+requests. App passwords use polling. Enrolled devices also receive WebSocket updates.
 Internal notes and mentions require the [collaboration extension](extensions/collaboration.md).
 Courier sorting and activity also require [extension support](extensions/).
 

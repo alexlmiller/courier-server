@@ -241,7 +241,12 @@ for (const managed of [false, true])
 						principal,
 						properties("<c:calendar-home-set/><card:addressbook-home-set/>"),
 					);
-					expect(homes).not.toContain(calendar ? "addressbook-home-set" : "calendar-home-set");
+					const deniedHome = calendar ? "card:addressbook-home-set" : "c:calendar-home-set";
+					expect(homes).not.toContain("<" + deniedHome + "><d:href>");
+					expect(homes).toContain(
+						"<d:prop><" + deniedHome + "/></d:prop><d:status>HTTP/1.1 404 Not Found",
+					);
+					expect(homes).not.toContain("<d:prop></d:prop>");
 					const home = capture(
 						homes,
 						calendar
