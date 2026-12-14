@@ -159,6 +159,22 @@ export async function multiRequest(env: Env, input: unknown, actor: Actor) {
 			};
 		throw err;
 	}
+	// Let the account process personal requests with their original references,
+	// request-wide limits and created IDs. App passwords still use the allowlist.
+	if (
+		!h.app &&
+		request.methodCalls.every(
+			([name, args]) =>
+				name === "Core/echo" || (args.accountId === h.principal && !("#accountId" in args)),
+		)
+	) {
+		const result = await accountStub(env).jmap(input, actor);
+		if (result.status !== 200) return result;
+		return {
+			status: 200,
+			body: JSON.stringify({ ...JSON.parse(result.body), sessionState: String(h.version) }),
+		};
+	}
 	const responses: Invocation[] = [];
 	let created = request.createdIds ?? {};
 	for (const [name, raw, tag] of request.methodCalls) {
@@ -170,83 +186,101 @@ export async function multiRequest(env: Env, input: unknown, actor: Actor) {
 			reject("invalidResultReference");
 			continue;
 		}
-		const accountId = name === "Core/echo" ? h.principal : args.accountId;
-		const b = h.boxes.find((x) => x.id === accountId);
-		if (!b) {
-			reject("accountNotFound");
-			continue;
-		}
-		const mine = b.role === "owner";
-		const target = mine ? env : await sharedEnv(env, b.id);
-		if (!target) {
-			reject("accountNotFound");
-			continue;
-		}
-		if (name === "Activity/query" && request.using.includes(ACTIVITY) && !mine) {
-			const list = await accountStub(target).sharedActivity(Number(args.after ?? 0));
-			responses.push([name, { accountId, list }, tag]);
-			continue;
-		}
-		// Devices belong to the signed-in person. Route only the two registration methods
-		// through their own grant and store. No shared mailbox can list another member's tokens.
-		if (!mine && (name === "PushDevice/get" || name === "PushDevice/set")) {
-			if (h.app || h.agent || actor.kind !== "device" || !actor.grantId) {
-				reject("forbidden");
-				continue;
-			}
-			const member = await directory(env.BASE_ENV!).sharedAlertMember(b.id, h.principal);
-			if (!member) {
+		try {
+			const accountId = name === "Core/echo" ? h.principal : args.accountId;
+			const b = h.boxes.find((x) => x.id === accountId);
+			if (!b) {
 				reject("accountNotFound");
 				continue;
 			}
-			const result = await accountStub(env).jmap(
-				{
-					using: request.using,
-					methodCalls: [[name, { ...args, accountId: h.principal }, tag]],
-					createdIds: created,
-				},
-				{ ...actor, sharedPush: { accountId: b.id, epoch: member.epoch } },
-			);
-			if (result.status !== 200) return result;
-			const decoded = JSON.parse(result.body);
-			responses.push(...(decoded.methodResponses as Invocation[]));
-			created = decoded.createdIds ?? created;
-			continue;
-		}
-		if (
-			!mine &&
-			(!permits(name, b.role) ||
-				(name === "Email/set" && b.role === "read" && (args.create || args.destroy)))
-		) {
-			reject("forbidden");
-			continue;
-		}
-		if (h.app && !permits(name, mine ? "send" : b.role) && name !== "Core/echo") {
-			reject("forbidden");
-			continue;
-		}
-		const member: Actor = mine
-			? actor
-			: {
-					kind: "owner",
-					member: h.principal,
-					access: {
-						personalOnly: b.role === "read",
-						members: b.members ?? [],
-						canPost: b.role !== "read",
+			const mine = b.role === "owner";
+			const target = mine ? env : await sharedEnv(env, b.id);
+			if (!target) {
+				reject("accountNotFound");
+				continue;
+			}
+			if (name === "Activity/query" && request.using.includes(ACTIVITY) && !mine) {
+				const after = args.after ?? 0;
+				if (typeof after !== "number" || !Number.isSafeInteger(after) || after < 0) {
+					reject("invalidArguments");
+					continue;
+				}
+				const list = await accountStub(target).sharedActivity(after);
+				responses.push([name, { accountId, list }, tag]);
+				continue;
+			}
+			// Devices belong to the signed-in person. Route only the two registration methods
+			// through their own grant and store. No shared mailbox can list another member's tokens.
+			if (!mine && (name === "PushDevice/get" || name === "PushDevice/set")) {
+				if (h.app || h.agent || actor.kind !== "device" || !actor.grantId) {
+					reject("forbidden");
+					continue;
+				}
+				const member = await directory(env.BASE_ENV!).sharedAlertMember(b.id, h.principal);
+				if (!member) {
+					reject("accountNotFound");
+					continue;
+				}
+				const result = await accountStub(env).jmap(
+					{
+						using: request.using,
+						methodCalls: [[name, { ...args, accountId: h.principal }, tag]],
+						createdIds: created,
 					},
-				};
-		const result = await accountStub(target).jmap(
-			{ using: request.using, methodCalls: [[name, args, tag]], createdIds: created },
-			member,
-		);
-		if (result.status !== 200) return result;
-		const decoded = JSON.parse(result.body);
-		for (const call of decoded.methodResponses as Invocation[]) {
-			if (!mine && call[0] === "Mailbox/get") applyRights(call[1], b.role);
-			responses.push(call);
+					{ ...actor, sharedPush: { accountId: b.id, epoch: member.epoch } },
+				);
+				if (result.status !== 200) {
+					if (!responses.length) return result;
+					reject("serverFail");
+					continue;
+				}
+				const decoded = JSON.parse(result.body);
+				responses.push(...(decoded.methodResponses as Invocation[]));
+				created = decoded.createdIds ?? created;
+				continue;
+			}
+			if (
+				!mine &&
+				(!permits(name, b.role) ||
+					(name === "Email/set" && b.role === "read" && (args.create || args.destroy)))
+			) {
+				reject("forbidden");
+				continue;
+			}
+			if (h.app && !permits(name, mine ? "send" : b.role) && name !== "Core/echo") {
+				reject("forbidden");
+				continue;
+			}
+			const member: Actor = mine
+				? actor
+				: {
+						kind: "owner",
+						member: h.principal,
+						access: {
+							personalOnly: b.role === "read",
+							members: b.members ?? [],
+							canPost: b.role !== "read",
+						},
+					};
+			const result = await accountStub(target).jmap(
+				{ using: request.using, methodCalls: [[name, args, tag]], createdIds: created },
+				member,
+			);
+			if (result.status !== 200) {
+				if (!responses.length) return result;
+				reject("serverFail");
+				continue;
+			}
+			const decoded = JSON.parse(result.body);
+			for (const call of decoded.methodResponses as Invocation[]) {
+				if (!mine && call[0] === "Mailbox/get") applyRights(call[1], b.role);
+				responses.push(call);
+			}
+			created = decoded.createdIds ?? created;
+		} catch {
+			// Earlier calls may already have committed. Never turn those successes into a retry of the batch.
+			reject("serverFail");
 		}
-		created = decoded.createdIds ?? created;
 	}
 	return {
 		status: 200,

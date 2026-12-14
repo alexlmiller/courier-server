@@ -20,9 +20,10 @@ export async function handleIngestBatch(
 ): Promise<void> {
 	for (const msg of batch.messages) {
 		const { receiptId, accountId } = msg.body;
-		const env = await mailbox(base, accountId);
-		const account = accountStub(env, accountId);
+		let account: ReturnType<typeof accountStub> | undefined;
 		try {
+			const env = await mailbox(base, accountId);
+			account = accountStub(env, accountId);
 			const obj = await env.BLOBS.get(rawKey(receiptId));
 			if (!obj) throw new Error(`raw/${receiptId} missing`);
 			const raw = new Uint8Array(await obj.arrayBuffer());
@@ -42,7 +43,7 @@ export async function handleIngestBatch(
 		} catch (e) {
 			console.error("ingest failed", receiptId, e);
 			// Out of retries: a failed receipt is alerted and can be retried.
-			if (msg.attempts > MAX_RETRIES) {
+			if (account && msg.attempts > MAX_RETRIES) {
 				try {
 					await account.failReceipt(receiptId, `ingest failed: ${(e as Error)?.message ?? e}`);
 					msg.ack();

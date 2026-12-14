@@ -380,6 +380,36 @@ describe("4: send-as removed while queued", () => {
 });
 
 describe("5: daily-limit deferrals", () => {
+	it("keeps an ambiguous transport result unknown even if it mentions quota", async () => {
+		const object = "r8-ambiguous";
+		const { identityId, drafts } = await setup(object);
+		const r = await jmap(object, [
+			["Email/set", { accountId: "alex", create: { a: draft(drafts) } }, "d"],
+			[
+				"EmailSubmission/set",
+				{ accountId: "alex", create: { a: { identityId, emailId: "#a" } } },
+				"s",
+			],
+		]);
+		const id = (pick(r, "s").created as Record<string, { id: string }>).a?.id as string;
+		await runInDurableObject(namedStub(env, object), async (_i, state) => {
+			const store = new Store(state.storage, "alex");
+			let calls = 0;
+			const email = {
+				send: async () => {
+					calls++;
+					throw new Error("invalid response after delivery: daily quota");
+				},
+			} as unknown as SendEmail;
+			const deps = { store, bucket: env.BLOBS, email, sendEnabled: true };
+			await runSend(deps, id);
+			await runSend(deps, id);
+			expect(calls).toBe(1);
+			expect(store.one("SELECT state FROM outbox WHERE id = ?", id)).toMatchObject({
+				state: "unknown",
+			});
+		});
+	});
 	it("retries at quota windows, not job backoff", async () => {
 		expect(deferralDelay(1)).toBe(3_600_000);
 		expect(deferralDelay(2)).toBe(7_200_000);

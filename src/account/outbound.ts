@@ -38,14 +38,14 @@ function addr(a: EmailAddress): string | { name: string; email: string } {
 
 /** Errors that say the message was definitely not accepted. Anything else is ambiguous. */
 function isDefiniteRejection(message: string): boolean {
-	return /invalid|not allowed|not verified|unverified|forbidden|suppress|limit|quota|too large|too many|bad request|malformed|denied|reject/i.test(
-		message,
+	return /^(?:recipient address rejected: invalid|invalid recipient|sender not verified|message too large)$/i.test(
+		message.trim(),
 	);
 }
 
-/** An Email Service error that says the account is over its sending quota. */
+/** Only an explicit refusal is retryable. A transport exception may follow delivery. */
 function isDailyLimit(message: string): boolean {
-	return /daily|rate limit|quota|too many requests/i.test(message);
+	return /^daily sending quota exceeded$/i.test(message.trim());
 }
 
 /**
@@ -486,7 +486,10 @@ export async function runSend(
 			if (trackedHtml !== undefined) (builder as unknown as { html: string }).html = trackedHtml;
 			if (deps.owned && !deps.owned()) throw new NotOwned();
 			transportCalled = true;
-			messageId = (await deps.email.send(builder)).messageId;
+			const result = await deps.email.send(builder);
+			if (typeof result?.messageId !== "string" || !result.messageId.trim())
+				throw new Error("No send confirmation");
+			messageId = result.messageId;
 		}
 	} catch (e) {
 		if (e instanceof NotOwned) {

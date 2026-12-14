@@ -457,8 +457,15 @@ export class AccountDO extends DurableObject<Env> {
 					this.storeCache.tx(() => ensureIdentities(this.store, this.allowedSenders()));
 			}
 		}
-		if (!runtime.active)
+		const cutoff = runtime.revokedBefore ?? 0;
+		if (cutoff > (this.ctx.storage.kv.get<number>("revokedBefore") ?? 0) && !this.mode()) {
+			// Catch a suspend/resume even if this object slept through the suspension.
 			for (const ws of this.ctx.getWebSockets()) ws.close(1008, "Account suspended");
+			destroyOrphanDevices(this.store, new Set(), cutoff);
+			this.ctx.storage.kv.put("revokedBefore", cutoff);
+		} else if (!runtime.active) {
+			for (const ws of this.ctx.getWebSockets()) ws.close(1008, "Account suspended");
+		}
 		return runtime.active;
 	}
 	async configureMailbox(id: string, name: string) {

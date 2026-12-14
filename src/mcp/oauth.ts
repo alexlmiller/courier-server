@@ -47,7 +47,7 @@ export const MCP_SCOPE = "mail";
 export const JMAP_SCOPE = "jmap";
 const OFFLINE = "offline_access";
 
-type GrantProps = { revokedBefore?: number } & (
+type GrantProps = { revokedBefore?: number | undefined } & (
 	| { kind: "agent"; clientId: string; clientName: string }
 	| { kind: "device"; clientId: string; clientName: string }
 );
