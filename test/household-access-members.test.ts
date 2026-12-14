@@ -92,6 +92,16 @@ function fixture(mcp = true) {
 	};
 }
 
+it("preserves the reviewed session duration and detects drift", async () => {
+	const { policy, config, preview, writes, request } = fixture();
+	Object.assign(policy, { session_duration: "24h" });
+	const p = await preview();
+	Object.assign(policy, { session_duration: "8h" });
+	await expect(applyAccess(config, target, p, request)).rejects.toThrow(/membership changed/);
+	expect(writes).toHaveLength(0);
+	await applyAccess(config, target, await preview(), request);
+	expect(writes[0]).toMatchObject({ session_duration: "8h" });
+});
 it("prefills account permissions and lists only installed policies for the operator", () => {
 	for (const mcp of [false, true]) {
 		const { config } = fixture(mcp);

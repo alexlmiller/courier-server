@@ -6,7 +6,7 @@ import type { OAuthHelpers } from "@cloudflare/workers-oauth-provider";
 import { accountStub } from "./account/stub";
 import type { Actor } from "./jmap/audit";
 
-type DeviceProps = { kind: "device"; clientId: string; clientName: string };
+type DeviceProps = { revokedBefore?: number; kind: "device"; clientId: string; clientName: string };
 
 /**
  * What a long-lived connection must re-check: the grant behind a device token and its expiry,
@@ -72,6 +72,8 @@ export async function authenticateSession(
 	if (!token || !(token.expiresAt * 1000 > Date.now())) return null;
 	if (env.HOUSEHOLD && token.userId !== env.HOUSEHOLD.principal) return null;
 	const props = token.grant.props;
+	// Refresh tokens retain the generation of the original authorization.
+	if (env.HOUSEHOLD && props?.revokedBefore !== env.HOUSEHOLD.revokedBefore) return null;
 	// The token's own scope: a refresh can narrow it below the grant's (RFC 6749 section 6).
 	if (
 		props?.kind !== "device" ||

@@ -12,7 +12,6 @@ const signin = required<HTMLButtonElement>("signin");
 const registration = "courier.webmail.client";
 const pending = "courier.webmail.pkce";
 let token = "";
-let clientId = "";
 let principal = "";
 let expires = 0;
 let expireTimer: number | undefined;
@@ -124,7 +123,6 @@ async function exchange(attempt: Attempt, q: URLSearchParams) {
 		principal,
 	);
 	principal = next.primary;
-	clientId = attempt.clientId;
 	token = candidate;
 	candidate = "";
 	expires = Date.now() + result.expires_in * 1000;
@@ -221,11 +219,15 @@ export function start(ready: (client: WebClient) => Promise<void>) {
 }
 
 export async function signOut() {
-	const body = new URLSearchParams({ token, client_id: clientId, token_type_hint: "access_token" });
+	const sent = token;
 	lock("Signing out…");
 	signin.disabled = true;
 	try {
-		await request("/oauth/token", { method: "POST", body });
+		await request(
+			"/grants/current/revoke",
+			{ method: "POST", headers: { Authorization: "Bearer " + sent } },
+			sent,
+		);
 		location.replace(redirect);
 	} catch {
 		location.replace(`${redirect}?signed-out=local`);

@@ -541,6 +541,22 @@ describe("agy P1-6, Codex P2, agy P2-6e: mark_spam's block", () => {
 });
 
 describe("Codex P2 / agy P3-2: spam.retentionDays", () => {
+	it("reserves retention changes for the mailbox owner", async () => {
+		const set = async (args: Args, actor: Args = AGENT) =>
+			pick(await jmap("alex", [["Setting/set", { accountId: "alex", ...args }, "s"]], actor), "s");
+		const create = { s: { key: "spam.retentionDays", value: 7 } };
+		expect(await set({ create })).toMatchObject({ notCreated: { s: { type: "forbidden" } } });
+		const created = await set({ create }, { kind: "owner" });
+		const id = ((created.created as Args).s as { id: string }).id;
+		for (const patch of [{}, { value: 1 }])
+			expect(await set({ update: { [id]: patch } })).toMatchObject({
+				notUpdated: { [id]: { type: "forbidden" } },
+			});
+		expect(await set({ destroy: [id] })).toMatchObject({
+			notDestroyed: { [id]: { type: "forbidden" } },
+		});
+		await set({ destroy: [id] }, { kind: "owner" });
+	});
 	it("is validated on create and update; an invalid stored value suspends deletion", async () => {
 		const set = (call: Args) =>
 			jmap("alex", [["Setting/set", { accountId: "alex", ...call }, "s"]]).then((r) =>

@@ -30,6 +30,10 @@ const members = z.strictObject({
 	updated_at: z.string(),
 	app_count: z.number(),
 	reusable: z.literal(true),
+	session_duration: z
+		.string()
+		.regex(/^(?:[0-9]+[hms])+$/)
+		.nullish(),
 	decision: z.literal("allow"),
 	include: z.array(z.strictObject({ email: z.strictObject({ email }) })).min(1),
 	require: empty,
@@ -142,7 +146,9 @@ async function compare(env: Env, logins: string[], request: typeof fetch) {
 	);
 	const current = policy.include.map((rule) => rule.email.email).sort();
 	check(new Set(current).size === current.length);
-	const version = new TextEncoder().encode(JSON.stringify([id, policy.updated_at, current]));
+	const version = new TextEncoder().encode(
+		JSON.stringify([id, policy.updated_at, policy.session_duration, current]),
+	);
 	const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", version));
 	const preview = {
 		configured: true,
@@ -188,11 +194,15 @@ export async function applyAccess(
 		await api(env, request, `policies/${policy.id}`, {
 			name: policy.name,
 			decision: policy.decision,
+			...(policy.session_duration ? { session_duration: policy.session_duration } : {}),
 			include: target.map((email) => ({ email: { email } })),
 		});
 		const after = await compare(env, logins, request);
 		check(
-			after.policy.id === policy.id && !after.preview.add.length && !after.preview.remove.length,
+			after.policy.id === policy.id &&
+				after.policy.session_duration === policy.session_duration &&
+				!after.preview.add.length &&
+				!after.preview.remove.length,
 		);
 	} catch {
 		throw new Error(

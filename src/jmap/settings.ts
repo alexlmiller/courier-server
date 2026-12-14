@@ -13,7 +13,7 @@ import { refreshChangedRollups } from "../triage/inbox";
 import type { MailContext } from "./mail";
 import type { TypeDef } from "./objects";
 import type { SetError } from "./protocol";
-import { checkRetentionSetting } from "./spam";
+import { checkRetentionSetting, RETENTION_KEY } from "./spam";
 
 /** A new default lead time moves every event's alert without a VALARM. */
 function rescheduleAlerts(ctx: MailContext, obj: Record<string, unknown>): void {
@@ -31,10 +31,14 @@ function permitted(ctx: MailContext, key: unknown, value: unknown): SetError | n
 		(!Array.isArray(value) || value.some((v) => !policy.senders?.().includes(v)))
 	)
 		return { type: "forbidden", description: "Ask the operator to grant this address" };
-	return checkServerSetting(ctx.store, key as string, value);
+	return key === RETENTION_KEY
+		? agentOnServerKey(ctx.store, { key })
+		: checkServerSetting(ctx.store, key as string, value);
 }
 function agentOnServerKey(store: Store, obj: Record<string, unknown>): SetError | null {
-	return (obj.key === "triage.privateDomains" || String(obj.key).startsWith("server.")) &&
+	return (obj.key === RETENTION_KEY ||
+		obj.key === "triage.privateDomains" ||
+		String(obj.key).startsWith("server.")) &&
 		store.actor?.startsWith("agent:")
 		? { type: "forbidden", description: "agents can't change server settings" }
 		: null;

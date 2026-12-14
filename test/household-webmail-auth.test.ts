@@ -84,6 +84,16 @@ it("uses a passkey behind Access without native device enrollment and revokes th
 		code_challenge: b64url(new Uint8Array(challenge)),
 	});
 	const path = `/authorize?${query}`;
+	for (const scope of ["mail", ""]) {
+		const other = new URLSearchParams(query);
+		other.set("scope", scope);
+		const denied = await request("/authorize?" + other);
+		expect(denied.status).toBe(302);
+		expect(new URL(denied.headers.get("location") ?? "").searchParams.get("error")).toBe(
+			"invalid_scope",
+		);
+	}
+	expect((await request("/mcp/")).status).toBe(404);
 	const consent = await request(path);
 	expect(consent.status).toBe(200);
 	const html = await consent.text();
@@ -154,14 +164,9 @@ it("uses a passkey behind Access without native device enrollment and revokes th
 	expect(await current.json()).toMatchObject({
 		primaryAccounts: { "urn:ietf:params:jmap:mail": "sam" },
 	});
-	const revoke = await request("/oauth/token", {
+	const revoke = await request("/grants/current/revoke", {
 		method: "POST",
-		headers: { Origin: ORIGIN },
-		body: new URLSearchParams({
-			token: grant.access_token,
-			client_id,
-			token_type_hint: "access_token",
-		}),
+		headers: { Origin: ORIGIN, Authorization: "Bearer " + grant.access_token },
 	});
 	expect(revoke.ok).toBe(true);
 	expect((await session()).status).toBe(401);

@@ -52,6 +52,11 @@ export default {
 	// OAuth endpoints and the protected /mcp route are served by the provider; the rest by `app`.
 	fetch: async (req, env, ctx) => {
 		const url = new URL(req.url);
+		if (
+			url.pathname.startsWith("/mcp/") ||
+			(url.pathname === "/mcp" && household(env) && !env.ACCESS_MCP_AUD?.trim())
+		)
+			return new Response("Not found", { status: 404 });
 		if (household(env)) {
 			let result: Env | Response;
 			try {

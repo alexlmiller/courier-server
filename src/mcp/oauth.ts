@@ -47,9 +47,10 @@ export const MCP_SCOPE = "mail";
 export const JMAP_SCOPE = "jmap";
 const OFFLINE = "offline_access";
 
-type GrantProps =
+type GrantProps = { revokedBefore?: number } & (
 	| { kind: "agent"; clientId: string; clientName: string }
-	| { kind: "device"; clientId: string; clientName: string };
+	| { kind: "device"; clientId: string; clientName: string }
+);
 
 /** A request for scope `jmap` is a mail client on a device; anything else is an agent. */
 const kindOf = (scope: string[]): GrantProps["kind"] =>
@@ -406,7 +407,12 @@ authorizeRoutes.post("/enroll", async (c) => {
 		redirectUris: [redirectUri],
 		tokenEndpointAuthMethod: "none",
 	});
-	const props: GrantProps = { kind: "device", clientId: client.clientId, clientName };
+	const props: GrantProps = {
+		revokedBefore: c.env.HOUSEHOLD?.revokedBefore,
+		kind: "device",
+		clientId: client.clientId,
+		clientName,
+	};
 	const { redirectTo } = await oauth.completeAuthorization({
 		request: {
 			responseType: "code",
@@ -488,7 +494,7 @@ authorizeRoutes.get("/authorize", async (c) => {
 	const oauth = c.env.OAUTH_PROVIDER;
 	try {
 		const request = await oauth.parseAuthRequest(c.req.raw);
-		if (!grantedScopes(request.scope)) return invalidScope(request);
+		if (!grantedScopes(request.scope, c.env)) return invalidScope(request);
 		const details = await oauth.describeConsent(request);
 		const consent = await oauth.beginConsent(request);
 		// The challenge is bound to this consent request: an assertion for it approves nothing else.
@@ -511,7 +517,9 @@ export const MAX_AUTHORIZE_BODY = 32 * 1024;
  * no scope gets the default, `mail offline_access`; otherwise exactly one of `mail` and `jmap`,
  * optionally with `offline_access`.
  */
-export function grantedScopes(requested: string[]): string[] | null {
+export function grantedScopes(requested: string[], env?: Env): string[] | null {
+	if (env && (household(env) || env.ACCESS_MCP_AUD?.trim()) && !requested.includes(JMAP_SCOPE))
+		return null;
 	const rest = new Set(requested);
 	if (!rest.size) return [MCP_SCOPE, OFFLINE];
 	const offline = rest.delete(OFFLINE);
@@ -560,10 +568,11 @@ authorizeRoutes.post("/authorize", async (c) => {
 		}
 		const approved = await oauth.approveConsent(c.req.raw, handle);
 		const kind = kindOf(approved.request.scope);
-		const scope = grantedScopes(approved.request.scope);
+		const scope = grantedScopes(approved.request.scope, c.env);
 		if (!scope) return invalidScope(approved.request, approved.headers);
 		const client = await oauth.lookupClient(approved.request.clientId);
 		const props: GrantProps = {
+			revokedBefore: c.env.HOUSEHOLD?.revokedBefore,
 			kind,
 			clientId: approved.request.clientId,
 			clientName: client?.clientName ?? approved.request.clientId,
@@ -595,6 +604,11 @@ authorizeRoutes.use("/grants/*", async (c, next) => {
 authorizeRoutes.get("/grants/", async (c) =>
 	c.json(await listGrants(c.env), 200, { "cache-control": "no-store" }),
 );
+authorizeRoutes.post("/grants/current/revoke", async (c) => {
+	const actor = await authenticate(c.req.raw, c.env);
+	if (actor?.kind !== "device" || !actor.grantId) return unauthorized();
+	return c.body(null, (await revokeGrant(c.env, actor.grantId)) ? 204 : 404);
+});
 authorizeRoutes.delete("/grants/:grantId", async (c) =>
 	c.body(null, (await revokeGrant(c.env, c.req.param("grantId"))) ? 204 : 404),
 );
@@ -719,6 +733,7 @@ export async function handleAccessMcp(request: Request, env: Env): Promise<Respo
 
 const mcpApi = {
 	async fetch(request: Request, env: Env, execCtx: ExecutionContext): Promise<Response> {
+		if (household(env) || env.ACCESS_MCP_AUD?.trim()) return unauthorized();
 		const ctx = execCtx as unknown as OAuthResourceContext<GrantProps>;
 		const props = ctx.props;
 		// Device grants use JMAP; agents go through the audited tools only. The token's own scope
@@ -727,7 +742,8 @@ const mcpApi = {
 		if (!ctx.auth.scope.includes(MCP_SCOPE)) return insufficientScope(ctx.auth, [MCP_SCOPE]);
 		// Tokens are `userId:grantId:secret` (workers-oauth-provider). A grant the account revoked
 		// is refused here, and the account refuses it again on every call the tools make.
-		const grantId = ctx.auth.token.split(":")[1];
+		const [userId, grantId] = ctx.auth.token.split(":");
+		if (userId !== env.ACCOUNT_ID) return unauthorized();
 		if (!grantId || !(await grantActive(env, grantId))) return unauthorized();
 		const actor: AgentActor = {
 			kind: "agent",
