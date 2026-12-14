@@ -16,9 +16,11 @@ It never creates mailboxes or grants admin rights. Keep custom policies in Cloud
 
 In **Server → Integrations → Set up a Cloudflare token**, open the template and add
 the listed [individual policies](https://developers.cloudflare.com/fundamentals/api/get-started/account-owned-tokens/).
+For **Sign out all agents**, also grant Admin on the individual MCP Access application.
 Save the token there and choose **Check logins → Compare logins**. This checks read access.
 The token’s expiry does not revoke enrolled devices or agent keys. Revoke those separately.
 
+Suspending a member ends their device sessions. They must connect again after you resume them.
 Without a provisioning token, edit the members policy in Cloudflare.
 Avoid concurrent edits. If a write is unconfirmed, compare again before retrying.
 
@@ -202,11 +204,11 @@ Mail objects contain private data. A deployment operator with infrastructure acc
 
 Restore a mailbox to a new object ID. Leave it quarantined for a drill. For a real recovery,
 pause client writes, check the restore report, then review and approve activation.
-If interrupted, resume the approved activation. Reconnect Google and reconcile held sends
+If interrupted, resume in **Recovery** or cancel with a passkey. A committed activation finishes on the new mailbox. Reconnect Google and reconcile held sends
 against the destination before releasing any. Never retry an unknown send automatically.
 
 The directory snapshot excludes device passwords, service identities and agent permissions.
-Full tenant loss still requires manual reconstruction. Keep the original tenant until you've
+[Verify and export the snapshot](upgrade.md#verify-a-directory-backup) before relying on it. Reissue credentials after rebuilding. Full tenant loss still requires manual reconstruction. Keep the original tenant until you've
 tested your recovery path. Existing single-user installations need a separate migration.
 
 ## Server health

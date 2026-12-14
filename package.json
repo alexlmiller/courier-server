@@ -1,6 +1,6 @@
 {
 	"name": "courier-server",
-	"version": "1.0.0-beta.1",
+	"version": "1.0.0-beta.2",
 	"private": true,
 	"type": "module",
 	"packageManager": "pnpm@10.28.0",

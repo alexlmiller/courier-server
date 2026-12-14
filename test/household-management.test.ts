@@ -100,6 +100,16 @@ it("keeps the integration value out of plans, directory snapshots and settings",
 	expect(JSON.stringify(state)).not.toContain(secret);
 	expect(state).not.toHaveProperty("secrets");
 	expect(state.server?.secrets).toEqual(["GOOGLE_OAUTH_CLIENT"]);
+	const pending = await settings(
+		{
+			...target,
+			CF_ACCESS_PROVISION_TOKEN: "",
+			ACCESS_MCP_AUD: "mcp",
+			CF_ACCESS_MCP_APP_ID: "app",
+		},
+		owner,
+	);
+	expect(pending.server).toMatchObject({ mcpAppConfigured: true, signOutEnabled: false });
 });
 
 it("replaces both relay fields in one server approval without exposing them to settings", async () => {

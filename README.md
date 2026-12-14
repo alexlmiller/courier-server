@@ -13,15 +13,16 @@ access to yours.
 
 ## Getting started
 
-[Download the beta](https://github.com/alexlmiller/courier-server/releases/tag/v1.0.0-beta.1).
+[Download the beta](https://github.com/alexlmiller/courier-server/releases/tag/v1.0.0-beta.2).
 Open the extracted folder in Codex or Claude Code and paste this prompt.
 
 ```text
 Set up Courier in my Cloudflare account. Follow AGENTS.md and docs/install.md.
-Ask who needs mailboxes, what we’ll share and which apps, Google connections
-and agents we’ll use. Start behind Access on a spare domain. Show me the plan,
-costs and recovery steps before making changes. Leave routing and sending off.
-Help me save and reopen a draft in webmail.
+Start behind Access on a spare domain. Ask who needs a mailbox, what we’ll share
+and which apps, Google connections and agents we’ll use. Plan for any device IDs,
+other clients, delivery and sending we’ll need later. Show me the plan, cost and
+recovery steps before making changes. Leave live delivery and sending off until
+I approve each. Help me sign in, save a draft in webmail and reopen it.
 ```
 
 [Install steps](docs/install.md) · [Try webmail](docs/run.md#webmail) · [Mac and iPhone source](https://github.com/alexlmiller/courier-apps)

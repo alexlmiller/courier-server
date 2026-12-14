@@ -705,7 +705,7 @@ function accessGuide(){
  open.target='_blank';open.rel='noopener noreferrer';
  step(open,' and select this server’s account. The template grants ',policies.length>1?'Access Apps Read and Access Service Tokens Write':'Access Apps Read',' across the account.');
  step('Choose ',el('strong','Add policy → Specified Access Policies'),'. Give Individual Access Policy Admin to ',el('strong',policies.join(', ')),'.');
- if(state.signOutEnabled)step('To sign out all agents, also grant Admin on the individual MCP Access application.');
+ if(state.mcpAppConfigured)step('To sign out all agents, also grant Admin on the individual MCP Access application.');
  step('Create the token, save it here and ',link('compare logins','#access'),'. Keep the installer token separate.');
  guide.append(el('summary','Set up a Cloudflare token'),steps);
  return guide;

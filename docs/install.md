@@ -8,8 +8,8 @@ private provider output into chat.
 ## Check the local tools
 
 Select Node 22.12+ and the pnpm version in [package.json](../package.json) under
-`packageManager`. Prefer Node 24. If pnpm is missing and Corepack is available,
-use `corepack pnpm` in place of `pnpm`. Get approval before installing global tools.
+`packageManager`. Prefer Node 24. If pnpm is missing or its version differs,
+use `corepack pnpm` in place of `pnpm`, or `npx --yes pnpm@10.28.0` without Corepack.
 
 ```sh
 node --version
@@ -42,9 +42,12 @@ permissions suffice for discovery. A successful read cannot prove write access.
 
 | Scope | Permissions for installation |
 | --- | --- |
-| Account | Workers Scripts Write, Workers R2 Storage Write, Workers KV Storage Write, Queues Write, Access Apps and Policies Write, Access Organizations Read |
+| Account | [Workers Scripts Write](https://developers.cloudflare.com/api/workers/domains/methods/update/), Workers R2 Storage Write, Workers KV Storage Write, Queues Write, Access Apps and Policies Write, Access Organizations Read |
 | Zone | Zone Read, Zone Settings Read, DNS Read, Workers Routes Read, Email Routing Rules Read |
 | Options | Access Service Tokens Write for `--devices`, Zero Trust Read for `--gateway-check`, Email Sending Read for `--send`, Email Routing Rules Write for `--route` |
+
+If Wrangler can’t read the selected account, check [account permissions](https://developers.cloudflare.com/api/resources/accounts/methods/get/)
+before adding Account Settings Read. Keep DNS and zone routes read-only.
 
 ## Prepare Cloudflare
 
@@ -69,6 +72,9 @@ You can use webmail while setting up the apps.
 Ask whether the operator wants to test delivery or sending. Include `--route` or
 `--send` in the initial plan if needed and check the prerequisites below. Neither
 option activates mail during deployment. You can't add options with `resume`.
+Confirm the bundle IDs and any [separate client hostname](run.md#other-clients) before approval.
+Adding bindings or Access apps later needs a separate infrastructure change. Keep the
+original Worker, directory, storage and keys when changing an existing installation.
 
 Set `ACCOUNT_ID` to the selected account ID and replace the sample domain and addresses.
 Run the command first with `doctor` in place of `plan` to check access without saving a

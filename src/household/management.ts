@@ -121,6 +121,7 @@ async function serverSettings(env: Env, result: Overview, includeAccess = false)
 		devicePolicy: !!env.CF_ACCESS_DEVICE_POLICY_ID,
 		agentPolicy: !!env.CF_ACCESS_AGENT_POLICY_ID,
 		emailBound: !!env.EMAIL,
+		mcpAppConfigured: !!(env.ACCESS_MCP_AUD?.trim() && env.CF_ACCESS_MCP_APP_ID?.trim()),
 		signOutEnabled: !!env.ACCESS_MCP_AUD && canRevokeMcpSessions(env),
 		switching: switching?.action ?? null,
 		switchId: switching?.id,
