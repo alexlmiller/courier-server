@@ -34,6 +34,10 @@ Session `capabilities`: `{}`. Account `accountCapabilities`:
 | `grantId` | `Id` \| `null` | yes | yes | The OAuth grant (signed-in device, or agent through MCP) that created it; `"owner"` when created with the account token. `null` on a PushDevice the account token created before the `"owner"` marker; treat it as `"owner"` |
 
 Methods: standard `/get`, `/changes`, `/set` and `/query`, as in [settings](settings.md#methods).
+Device grants see and edit their own registrations. A fresh grant can replace an encrypted
+registration for the same APNs token, app and environment. Retiring the old grant leaves
+the replacement intact. Suspending a member ends device access, including after resume.
+
 A client re-registers when APNs gives it a new token and destroys its PushDevice on sign-out. The
 server destroys a PushDevice when APNs answers `410` or `BadDeviceToken`, and when its `grantId`
 is revoked.

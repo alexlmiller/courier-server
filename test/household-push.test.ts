@@ -99,10 +99,25 @@ async function setup() {
 			return { requests, result };
 		});
 	}
-	return { apply, call, dir, epoch, legacy, notify, personal, register, role, scoped };
+	return { apply, call, dir, epoch, legacy, notify, personal, register, role, scoped, secure };
 }
 
 describe("Shared mailbox alerts", () => {
+	it("rebinds an encrypted device on sign-in and retires the old grant without losing alerts", async () => {
+		const { call, personal, secure } = await setup();
+		for (const box of ["sam", "family"]) {
+			const create = (grant: string) =>
+				call("PushDevice/set", { create: { d: secure } }, grant, box);
+			expect(await create("one")).toMatchObject({ created: { d: { grantId: "one" } } });
+			expect((await call("PushDevice/get", {}, "two", box)).list).toEqual([]);
+			expect(await create("two")).toMatchObject({ created: { d: { grantId: "two" } } });
+			expect((await call("PushDevice/get", {}, "one", box)).list).toEqual([]);
+			expect(await create("two")).toMatchObject({ notCreated: { d: { type: "alreadyExists" } } });
+		}
+		await personal.revokeGrant("one");
+		for (const box of ["sam", "family"])
+			expect((await call("PushDevice/get", {}, "two", box)).list).toHaveLength(1);
+	});
 	it("scopes registrations by mailbox, grant and member, including read-only members", async () => {
 		const { call, personal, legacy, register, scoped } = await setup();
 		const host = await scoped();

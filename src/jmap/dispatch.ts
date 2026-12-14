@@ -29,7 +29,7 @@ import { decisionStatus, gatewayPaused } from "../triage/workers-ai";
 import * as audit from "./audit";
 import { calendarAccountMethods, syncRuleMethods } from "./calendar-sync";
 import { collaborationGet, collaborationSet } from "./collaboration";
-import { PUSH_DEVICE, sharedPushDevice } from "./devices";
+import { PUSH_DEVICE, scopedPushDevice } from "./devices";
 import { CALENDAR_FEED } from "./feeds";
 import {
 	deleteGoogleSync,
@@ -702,9 +702,10 @@ export async function runRequest(ctx: sub.SubmissionContext, req: JmapRequest): 
 				recordCreated(response, created);
 				continue;
 			}
-			const result = ctx.sharedPush
-				? sharedPushDevice(ctx, name, args)
-				: await def.handler(ctx, args);
+			const result =
+				ctx.sharedPush || (ctx.grantId && (name === "PushDevice/get" || name === "PushDevice/set"))
+					? scopedPushDevice(ctx, name, args)
+					: await def.handler(ctx, args);
 			if (PROPERTY_FILTERED.has(name)) filterProperties(result, args.properties);
 			responses.push([name, result, callId]);
 			recordCreated(result, created);

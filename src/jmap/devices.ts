@@ -38,8 +38,6 @@ export const PUSH_DEVICE: TypeDef = {
 		 */
 		grantId: { type: "Id", serverSet: true },
 	},
-	unique: "deviceToken",
-	maxObjects: 20,
 	beforeUpdate: (_ctx, obj, patch) =>
 		!validRoute({ ...obj, ...patch }) || (obj.publicKey && "publicKey" in patch && !patch.publicKey)
 			? { type: "invalidProperties", properties: ["publicKey", "route"] }
@@ -54,15 +52,6 @@ export const PUSH_DEVICE: TypeDef = {
 			return { type: "invalidProperties", properties: ["deviceToken"] };
 		// Tokens are hex: stored lowercase, so the unique check can't be passed by changing case.
 		obj.deviceToken = (obj.deviceToken as string).toLowerCase();
-		// Rows registered before tokens were lowercased may still hold uppercase.
-		if (
-			!ctx.sharedPush &&
-			ctx.store.one(
-				"SELECT 1 AS x FROM x_object WHERE type = 'PushDevice' AND lower(json_extract(data, '$.deviceToken')) = ? LIMIT 1",
-				obj.deviceToken as string,
-			)
-		)
-			return { type: "alreadyExists", properties: ["deviceToken"] };
 		if (obj.environment !== "production" && obj.environment !== "sandbox")
 			return { type: "invalidProperties", properties: ["environment"] };
 		// bundleId becomes apns-topic: our own apps only.
@@ -74,9 +63,41 @@ export const PUSH_DEVICE: TypeDef = {
 		)
 			return { type: "invalidProperties", properties: ["bundleId"] };
 		obj.grantId = ctx.grantId ?? OWNER_DEVICE;
-		return null;
+		if (ctx.sharedPush) return null;
+		const rows = ctx.store.all<{ id: string; data: string }>(
+			"SELECT id,data FROM x_object WHERE type='PushDevice'",
+		);
+		return replaceRegistration(
+			ctx,
+			obj,
+			"PushDevice",
+			rows.map((row) => ({ ...JSON.parse(row.data), id: row.id })),
+		);
 	},
 };
+
+// A reinstall can retain the APNs token but changes the grant and key. Replace
+// only a matching app and environment, after validating the entire new record.
+function replaceRegistration(
+	ctx: MailContext,
+	obj: Args,
+	type: "PushDevice" | "SharedPushDevice",
+	devices: Args[],
+) {
+	const prior = devices.find((d) => String(d.deviceToken).toLowerCase() === obj.deviceToken);
+	if (!prior) return devices.length >= 20 ? { type: "overQuota" as const } : null;
+	if (
+		!ctx.grantId ||
+		!obj.route ||
+		!obj.publicKey ||
+		prior.grantId === ctx.grantId ||
+		prior.bundleId !== obj.bundleId ||
+		prior.environment !== obj.environment
+	)
+		return { type: "alreadyExists" as const, properties: ["deviceToken"] };
+	deleteObject(ctx.store, type, prior.id as string);
+	return null;
+}
 
 /** A personal grant's mail-only subscriptions. Internal scope is never a JMAP property. */
 const SHARED_DEVICE: TypeDef = {
@@ -96,9 +117,8 @@ const SHARED_DEVICE: TypeDef = {
 		for (const stale of devices.filter((d) => d.membership !== scope.epoch))
 			deleteObject(ctx.store, "SharedPushDevice", stale.id as string);
 		const current = devices.filter((d) => d.membership === scope.epoch);
-		if (current.length >= 20) return { type: "overQuota" };
-		if (current.some((d) => d.deviceToken === obj.deviceToken))
-			return { type: "alreadyExists", properties: ["deviceToken"] };
+		const duplicate = replaceRegistration(ctx, obj, "SharedPushDevice", current);
+		if (duplicate) return duplicate;
 		obj.mailbox = scope.accountId;
 		obj.membership = scope.epoch;
 		obj.eventAlerts = false;
@@ -110,23 +130,25 @@ const SHARED_DEVICE: TypeDef = {
 	},
 };
 
-export function sharedPushDevice(ctx: MailContext, method: string, args: Args): Args {
+export function scopedPushDevice(ctx: MailContext, method: string, args: Args): Args {
 	const scope = ctx.sharedPush;
-	if (!scope || !ctx.grantId) throw new MethodError("forbidden");
-	const methods = methodsFor(SHARED_DEVICE);
+	if (!ctx.grantId) throw new MethodError("forbidden");
+	const def = scope ? SHARED_DEVICE : PUSH_DEVICE;
+	const methods = methodsFor(def);
 	const mine = new Set(
-		findObjects(ctx.store, "SharedPushDevice", "mailbox", scope.accountId)
-			.filter((d) => d.membership === scope.epoch && d.grantId === ctx.grantId)
+		findObjects(ctx.store, def.name, "grantId", ctx.grantId)
+			.filter((d) => !scope || (d.mailbox === scope.accountId && d.membership === scope.epoch))
 			.map((d) => d.id as string),
 	);
+	const accountId = scope?.accountId ?? ctx.store.accountId;
 	if (method === "PushDevice/get") {
 		const ids = getIds(args, () => [...mine]);
-		const props = (args.properties ?? Object.keys(SHARED_DEVICE.properties)) as string[];
+		const props = (args.properties ?? Object.keys(def.properties)) as string[];
 		const result = methods.get(ctx, {
 			ids: ids.filter((id) => mine.has(id)),
-			properties: props.filter((key) => Object.hasOwn(SHARED_DEVICE.properties, key)),
+			properties: props.filter((key) => Object.hasOwn(def.properties, key)),
 		});
-		return { ...result, accountId: scope.accountId, notFound: ids.filter((id) => !mine.has(id)) };
+		return { ...result, accountId, notFound: ids.filter((id) => !mine.has(id)) };
 	}
 	if (method !== "PushDevice/set") throw new MethodError("forbidden");
 	const update = Object.entries((args.update ?? {}) as Args);
@@ -144,7 +166,7 @@ export function sharedPushDevice(ctx: MailContext, method: string, args: Args): 
 		delete row.mailbox;
 		delete row.membership;
 	}
-	return { ...result, accountId: scope.accountId };
+	return { ...result, accountId };
 }
 
 /** Destroys the PushDevices a grant created: signing a device out stops its alerts. */
