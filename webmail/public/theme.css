@@ -1,0 +1,276 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* Clean uses the neutral surfaces in app.css. Keep link and account colors
+   separate from Vellum's copper emphasis. */
+.themes {
+	display: flex;
+	margin: 26px auto 0;
+	width: fit-content;
+	padding: 3px;
+	border: 1px solid var(--line);
+	background: var(--soft);
+	border-radius: 24px;
+	font-size: 13px;
+	color: var(--muted);
+}
+.themes button {
+	border-radius: 20px;
+	padding: 6px 18px;
+}
+.themes [aria-pressed="true"] {
+	background: var(--card);
+	box-shadow: 0 1px 3px #0002;
+	font-weight: 600;
+	color: var(--emphasis, var(--ink));
+}
+@supports (color: light-dark(black, white)) {
+	:root[data-theme="vellum"] {
+		--paper: light-dark(#fffdf8, #1e1d1b);
+		--panel: light-dark(#f5f1e8, #292723);
+		--ink: light-dark(#302c27, #f3eee4);
+		--muted: light-dark(#746d63, #b9afa2);
+		--emphasis: light-dark(#984324, #f4a674);
+		--dot: light-dark(#c1673a, #f09e72);
+		--card: light-dark(#fffefa, #282622);
+		--raised: light-dark(#fffef9, #35312c);
+		--raised-edge: light-dark(#e1dbd1, #474139);
+		--line: light-dark(#e3ddd1, #433e37);
+		--rule: light-dark(#ded8cd, #464039);
+		--tab: light-dark(#f2e5d7, #433328);
+		--selection: light-dark(#f5eee2, #3c332b);
+		--soft: light-dark(#f1ede4, #3b3732);
+		--primary: light-dark(#41392f, #f0e2cd);
+		--on-primary: light-dark(#fffdf8, #25211c);
+		--star: light-dark(#b87621, #efae62);
+		--accent: light-dark(#2563eb, #5b8cff);
+		--serif: ui-serif, "Iowan Old Style", Georgia, serif;
+		--wash:
+			url("./grain.svg"),
+			linear-gradient(168deg, color-mix(in srgb, var(--panel) 72%, transparent), transparent 34%);
+		--skyline: "";
+		--sun: "";
+		background-image: var(--wash);
+	}
+	[data-theme="vellum"] #login::backdrop {
+		background-image: var(--wash);
+	}
+	[data-theme="vellum"] :is(#welcome, .conversation > h1) {
+		font-family: var(--serif);
+		font-weight: 600;
+		letter-spacing: -0.2px;
+	}
+	[data-theme="vellum"] .date {
+		display: flex;
+		gap: 14px;
+		align-items: center;
+		font:
+			italic 17.5px / 1.3 "Iowan Old Style",
+			Georgia,
+			serif;
+	}
+	[data-theme="vellum"] .date::after {
+		content: "";
+		flex: 1;
+		background: var(--line);
+		height: 1px;
+	}
+	[data-theme="vellum"] .tab[aria-current] {
+		position: relative;
+		border-color: transparent;
+	}
+	[data-theme="vellum"] .tab[aria-current]::after,
+	[data-theme="vellum"] .tabs h1::after {
+		content: "";
+		display: block;
+		height: 2.5px;
+		background: var(--emphasis);
+		border-radius: 2px;
+		transform: rotate(-0.8deg);
+	}
+	[data-theme="vellum"] .tab[aria-current]::after {
+		position: absolute;
+		bottom: 0;
+		width: 100%;
+	}
+	[data-theme="vellum"] .tabs h1::after {
+		margin-top: 6px;
+	}
+	[data-theme="vellum"] .row.focus {
+		background:
+			var(--selection) linear-gradient(var(--emphasis), var(--emphasis)) left center / 2px
+			calc(100% - 12px) no-repeat;
+		background-origin: border-box;
+		border-color: transparent;
+	}
+	[data-theme="vellum"] .row.selected {
+		background-color: light-dark(#2563eb14, #5b8cff38);
+	}
+	[data-theme="vellum"] .row.selected .select,
+	[data-theme="vellum"] .account .avatar {
+		background: var(--accent);
+		color: light-dark(white, #0b1530);
+	}
+	[data-theme="vellum"] .done::before {
+		content: "✓";
+		display: block;
+		width: 24px;
+		line-height: 24px;
+		color: var(--emphasis);
+		border: 1px solid;
+		border-radius: 50%;
+		margin: 0 auto 10px;
+	}
+	[data-theme="vellum"] .capsule {
+		box-shadow:
+			0 8px 14px #00000019,
+			0 2px 3px #0000000f,
+			0 0 0 1px var(--raised-edge);
+	}
+	[data-theme="vellum"] .capsule:not(.primary, .bulk) {
+		background: var(--raised);
+	}
+	[data-theme="vellum"] :is(.composer, #palette) {
+		border-color: var(--raised-edge);
+	}
+	[data-theme="vellum"] .panel {
+		background: url("./grain.svg") var(--panel);
+	}
+	[data-theme="vellum"] #toast {
+		background: light-dark(#1d1d1f, #2c2c2e);
+		color: white;
+	}
+	[data-theme="vellum"] #toast button:not(.tiny) {
+		color: #8cb5ff;
+	}
+
+	/* One fixed landscape behind the dock or the side panel. Each of these
+   controls is a stacking context, so the art stays behind interactive content. */
+	[data-theme="vellum"] .dock {
+		background: linear-gradient(transparent, var(--paper) 48px);
+	}
+	[data-theme="vellum"] :where(.dock, .panel, #login) {
+		--land-height: 94px;
+		--land-opacity: 0.67;
+		--land-width: 100%;
+		--sun-x: 83.3%;
+	}
+	[data-theme="vellum"] .panel {
+		--land-width: calc(var(--panel-width) - 1px);
+		--land-height: 146px;
+		--land-opacity: 1;
+		--sun-x: 71.4%;
+	}
+	[data-theme="vellum"] :is(.dock, .panel, #login)::before,
+	[data-theme="vellum"] :is(.dock, .panel, #login)::after {
+		content: var(--skyline);
+		pointer-events: none;
+		position: fixed;
+		z-index: -1;
+		bottom: 0;
+		right: 0;
+		width: var(--land-width);
+		height: var(--land-height);
+		opacity: var(--land-opacity);
+	}
+	[data-theme="vellum"] :is(.dock, .panel, #login)::before {
+		background: var(--ink);
+		mask: url("./mountains.svg") center / 100% 100% no-repeat;
+	}
+	[data-theme="vellum"] :is(.dock, .panel, #login)::after {
+		content: var(--sun);
+		background: radial-gradient(
+			circle at var(--sun-x) 31.5%,
+			var(--emphasis) calc(var(--land-height) * 0.096 - 0.5px),
+			transparent calc(var(--land-height) * 0.096 + 0.5px)
+		);
+		opacity: calc(var(--land-opacity) * 0.42);
+	}
+	body:has(.panel) .dock {
+		--skyline: none;
+		--sun: none;
+	}
+	@media (max-width: 740px) {
+		.themes button {
+			min-height: 40px;
+		}
+		[data-theme="vellum"] :is(.dock, .panel, #login) {
+			--land-height: 110px;
+			--land-width: 100%;
+			--land-opacity: 0.66;
+			--sun: none;
+		}
+		[data-theme="vellum"] .tabs {
+			gap: 5px;
+		}
+		[data-theme="vellum"] .tabs:has(.tab) {
+			mask-image: linear-gradient(to left, transparent, black 20px);
+			padding-right: 24px;
+		}
+		[data-theme="vellum"] .tab {
+			position: relative;
+			padding: 0 12px;
+			font-size: 14px;
+			line-height: 34px;
+			margin: 5px 0;
+			letter-spacing: normal;
+			border: 1px solid transparent;
+		}
+		[data-theme="vellum"] .tab > span::before {
+			content: "";
+			position: absolute;
+			inset: -5px 0;
+		}
+		[data-theme="vellum"] .tab[aria-current] {
+			border: 1px solid color-mix(in srgb, var(--emphasis) 20%, transparent);
+			border-radius: 22px;
+			color: var(--emphasis);
+			background: var(--tab);
+		}
+		[data-theme="vellum"] .tab[aria-current]::after {
+			display: none;
+		}
+		[data-theme="vellum"] .tabs h1 {
+			font-family: var(--serif);
+			font-size: 26px;
+		}
+		[data-theme="vellum"] .row {
+			position: relative;
+		}
+		[data-theme="vellum"] .row::after {
+			content: "";
+			position: absolute;
+			inset: auto 20px 0 24px;
+			height: 1px;
+			background: var(--rule);
+		}
+		[data-theme="vellum"] .conversation > h1 {
+			font-size: 24px;
+			font-weight: 700;
+			letter-spacing: -0.4px;
+		}
+	}
+	@media (prefers-contrast: more), (forced-colors: active) {
+		:root[data-theme="vellum"] {
+			--ink: light-dark(black, white);
+			--muted: light-dark(#494138, #d6cfc5);
+			--emphasis: light-dark(#773016, #ffc398);
+			--dot: light-dark(#8f3614, #ffc398);
+			--raised-edge: light-dark(#83786b, #9f9283);
+			--line: light-dark(#a69b8d, #756c60);
+			--rule: var(--line);
+			--tab: light-dark(#eedbc5, #47372b);
+			--selection: light-dark(#eadfcb, #4b4033);
+			--soft: light-dark(#e6dfd4, #45413b);
+			--accent: light-dark(#1d4ed8, #8cb0ff);
+			--wash: none;
+			--sun: none;
+			--skyline: none;
+		}
+		[data-theme="vellum"] .panel {
+			background-image: none;
+		}
+		[data-theme="vellum"] .tab[aria-current] {
+			outline: 1px solid var(--emphasis);
+			outline-offset: -1px;
+		}
+	}
+}

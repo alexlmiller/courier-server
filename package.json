@@ -1,0 +1,38 @@
+{
+	"name": "courier-server",
+	"version": "1.0.0-beta.1",
+	"private": true,
+	"type": "module",
+	"packageManager": "pnpm@10.28.0",
+	"scripts": {
+		"dev": "pnpm build:webmail && wrangler dev",
+		"build:webmail": "node scripts/build-webmail.mjs",
+		"typecheck": "pnpm build:webmail && tsc --noEmit",
+		"lint": "biome check .",
+		"format": "biome format --write .",
+		"test": "vitest run && pnpm test:household && pnpm test:installer",
+		"test:household": "COURIER_HOUSEHOLD_TEST=1 vitest run",
+		"test:fast": "vitest run --exclude 'test/round*.test.ts' --exclude 'test/review*.test.ts'",
+		"test:triage": "vitest run test/triage*.test.ts test/starter-splits.test.ts test/semantic-triage.test.ts test/marketing-digest.test.ts test/actionability-and-bounces.test.ts test/routing-rules.test.ts test/spam.test.ts",
+		"check": "pnpm typecheck && pnpm lint && pnpm check-docs && pnpm test",
+		"check:fast": "pnpm typecheck && pnpm lint && pnpm check-docs && pnpm test:fast",
+		"cf-typegen": "wrangler types --strict-vars false --env-interface Env worker-configuration.d.ts",
+		"check-docs": "node scripts/check-doc-links.mjs",
+		"mail": "node scripts/mail.mjs",
+		"test:installer": "node --test scripts/installer/*.test.mjs tools/*.test.mjs"
+	},
+	"dependencies": {
+		"@cloudflare/workers-oauth-provider": "1.4.0",
+		"@modelcontextprotocol/server": "2.4.0",
+		"hono": "4.13.23",
+		"zod": "4.6.7"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "2.6.10",
+		"@cloudflare/vitest-plugin": "1.10.3",
+		"typescript": "6.0.3",
+		"vitest": "5.1.2",
+		"wrangler": "4.171.0"
+	},
+	"license": "AGPL-3.0-only"
+}

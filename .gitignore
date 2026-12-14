@@ -1,0 +1,15 @@
+node_modules/
+.wrangler/
+.dev.vars*
+!.dev.vars.example
+*.log
+coverage/
+mailcore/target/
+__pycache__/
+/node_modules
+
+.courier/
+.env*
+*.local.json
+/src/webmail-assets.gen.ts*
+/webmail/public/*.js

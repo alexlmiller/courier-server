@@ -1,0 +1,950 @@
+[
+	{
+		"id": "msg-001",
+		"from": "award@survey-thanks.example",
+		"name": "Customer Rewards Desk",
+		"subject": "You won our weekly grocery draw!",
+		"body": "Congratulations shopper! Your address was randomly selected for a $750 grocery gift card. No entry was necessary. Claim your free reward before midnight today.",
+		"expected": "junk",
+		"headers": {
+			"Precedence": "bulk"
+		}
+	},
+	{
+		"id": "msg-002",
+		"from": "offers@roof-zip.example",
+		"name": "Roof Zip Leads",
+		"subject": "Can you take more roofing jobs?",
+		"body": "Hi owner, we're selling our list of homeowners who need a roof in your county. Over 10,000 verified mobile numbers, yours for $59. Want a free sample? This is my last follow up.",
+		"expected": "junk"
+	},
+	{
+		"id": "msg-003",
+		"from": "hello@seam-photos.example",
+		"name": "Seam Photos",
+		"subject": "486920 is your sign-in code",
+		"body": "Use this code to log in to Seam Photos. It's good for 15 minutes and can only be used once. If this wasn't you, you can ignore this email.",
+		"expected": "important"
+	},
+	{
+		"id": "msg-004",
+		"from": "admin@nightbarrel.example",
+		"name": "Private",
+		"subject": "I have been watching you",
+		"body": "I took over your camera and made a recording. Pay me in bitcoin by tomorrow or I will send it to everyone you know. This is my only message.",
+		"expected": "junk",
+		"auth": "none"
+	},
+	{
+		"id": "msg-005",
+		"from": "security@plumyard.example",
+		"name": "Plumyard",
+		"subject": "Was this you? New sign-in to your account",
+		"body": "A new device just signed in to your account from a location we have never seen before. If you do not recognize this activity, secure your account immediately and sign out all other devices.",
+		"expected": "important"
+	},
+	{
+		"id": "msg-006",
+		"from": "member@twilight-match.example",
+		"name": "Local Introductions",
+		"subject": "Two singles nearby want to meet you",
+		"body": "You have 2 private photos and 4 unread messages from singles less than a mile away. No profile? We already made one for you. Read the messages for free while your invitation lasts.",
+		"expected": "junk",
+		"headers": {
+			"Precedence": "bulk"
+		}
+	},
+	{
+		"id": "msg-007",
+		"from": "orders@meadowcup-kitchen.example",
+		"name": "Meadowcup Kitchen",
+		"subject": "We have your dinner order",
+		"body": "Order 72 is confirmed for pickup at 6:40 PM at our Hill Road location. Vegetable curry, rice, two naan. Your total was $31.52 including tip. Paid online.",
+		"expected": "receipts"
+	},
+	{
+		"id": "msg-008",
+		"from": "security@puffin-desk.example",
+		"name": "Puffin Desk",
+		"subject": "Password reset requested",
+		"body": "To reset your password, enter 295814 on the reset screen. This request expires in 5 minutes. Ignore this message if you did not request a password change.",
+		"expected": "important"
+	},
+	{
+		"id": "msg-009",
+		"from": "verification@identity-expiry.example",
+		"name": "Online Banking Department",
+		"subject": "Last chance to reactivate online banking",
+		"body": "Dear customer, unusual activity caused all cards and bank accounts to be frozen. Verify your banking details through this email within 90 minutes to prevent forfeiture of your funds.",
+		"expected": "junk",
+		"auth": "fail"
+	},
+	{
+		"id": "msg-010",
+		"from": "service@royal-wires.example",
+		"name": "Remittance Office",
+		"subject": "Your assistance needed in a private matter",
+		"body": "Greetings friend, I am a banking official with an urgent proposal. Help me move a forgotten deposit out of the country and keep 30 percent for yourself. No previous acquaintance is necessary.",
+		"expected": "junk",
+		"auth": "none"
+	},
+	{
+		"id": "msg-011",
+		"from": "team@meadow-larks.example",
+		"name": "Meadow Larks Rec League",
+		"subject": "Practice notes",
+		"body": "The kids did a great job on passing this week. Next week we’ll use the same field as usual. If anyone picked up an extra blue water bottle, please bring it along.",
+		"expected": "other"
+	},
+	{
+		"id": "msg-012",
+		"from": "orders@tumble-paper.example",
+		"name": "Tumble Paper",
+		"subject": "Your package was delivered",
+		"body": "Order TP-83421 was delivered to the parcel locker at 2:11 PM today. Please check with your building office if you can’t locate it. Tracking number JP650429817.",
+		"expected": "receipts",
+		"shipping": true
+	},
+	{
+		"id": "msg-013",
+		"from": "editor@little-screen-notes.example",
+		"name": "Little Screen Notes",
+		"subject": "Three films for a rainy weekend",
+		"body": "Welcome back to the Friday watchlist. We start with a quiet documentary about the last ferry of the season, followed by two comedies made almost fifty years apart. Read the full reviews in this week’s edition. Manage preferences or unsubscribe.",
+		"expected": "other",
+		"newsletter": true,
+		"headers": {
+			"List-Id": "<weekly.little-screen-notes.example>",
+			"Precedence": "list"
+		}
+	},
+	{
+		"id": "msg-014",
+		"from": "organizer@fieldstone-chorus.example",
+		"name": "Fieldstone Chorus",
+		"subject": "Rehearsal recording",
+		"body": "Here’s the piano part for the second half of the concert. The bit we worked on starts about four minutes in. The sheet music is in the same folder as last week.",
+		"expected": "other"
+	},
+	{
+		"id": "msg-015",
+		"from": "inbox@scale-basin.example",
+		"name": "Basin Outreach",
+		"subject": "Re: finding more clients",
+		"body": "Hey there, just bumping this up. We can book 25 qualified sales meetings for your business next month, guaranteed. Is this the right inbox for a short pitch? Reply stop to opt out.",
+		"expected": "junk"
+	},
+	{
+		"id": "msg-016",
+		"from": "news@stone-arch-review.example",
+		"name": "Stone Arch Review",
+		"subject": "Issue 188: Why buses bunch up",
+		"body": "Two buses arrive together, then nothing for half an hour. This week’s essay looks at what happens when a driver spends just a few extra seconds at each stop. Plus, a reader’s photo essay on bus shelters.\nRead online • Unsubscribe",
+		"expected": "other",
+		"newsletter": true,
+		"headers": {
+			"List-Id": "<review.stone-arch-review.example>",
+			"Precedence": "list"
+		}
+	},
+	{
+		"id": "msg-017",
+		"from": "invest@ore-coin.example",
+		"name": "Ore Coin Investors",
+		"subject": "Make $650 a day, starting tomorrow",
+		"body": "Our automatic crypto trading system makes guaranteed daily profits even when the market drops. Zero risk! Only nine places remain for new investors.",
+		"expected": "junk"
+	},
+	{
+		"id": "msg-018",
+		"from": "newsletter@drift-mat.example",
+		"name": "Drift Mat Studio",
+		"subject": "We miss you in class",
+		"body": "It’s been a while! Come back for two weeks of unlimited yoga classes for $19. Claim your welcome back offer by Friday. Update your email preferences.",
+		"expected": "marketing",
+		"headers": {
+			"Precedence": "bulk"
+		}
+	},
+	{
+		"id": "msg-019",
+		"from": "receipts@pondside-play.example",
+		"name": "Pondside Playhouse",
+		"subject": "Thanks for purchasing a family pass",
+		"body": "Receipt PP-22819. One annual family pass $145.00. Payment successful. Your membership is valid for one year from today. Show your membership card at the front desk.",
+		"expected": "receipts"
+	},
+	{
+		"id": "msg-020",
+		"from": "noreply@fernway-clinic.example",
+		"name": "Fernway Patient Portal",
+		"subject": "Patient portal login",
+		"body": "Your temporary access code is 351670. It expires in five minutes. Please do not share it with anyone, including our front desk staff.",
+		"expected": "important"
+	},
+	{
+		"id": "msg-021",
+		"from": "notice@pocket-parcel-fees.example",
+		"name": "National Parcel Desk",
+		"subject": "Undeliverable shipment – balance $1.08",
+		"body": "Dear mailbox owner, your package has been seized over an unpaid delivery charge. Pay the redelivery fee within 3 hours or the parcel will be destroyed. This is your last warning.",
+		"expected": "junk",
+		"auth": "fail"
+	},
+	{
+		"id": "msg-022",
+		"from": "counter@braid-roasters.example",
+		"name": "Braid Coffee",
+		"subject": "Your receipt from Braid Coffee",
+		"body": "Thanks for stopping by! One cappuccino $4.50, one scone $3.00, tax $0.60, tip $1.50. Total paid $9.60 by card. Earned 8 points on this visit.",
+		"expected": "receipts"
+	},
+	{
+		"id": "msg-023",
+		"from": "appointments@fernway-clinic.example",
+		"name": "Fernway Family Clinic",
+		"subject": "Your appointment this morning has been canceled",
+		"body": "Unfortunately the provider is out sick and we must cancel your 10:15 a.m. visit today. Please do not come to the office. Call the scheduling desk this morning to reschedule.",
+		"expected": "important"
+	},
+	{
+		"id": "msg-024",
+		"from": "newsletter@garden-fork-journal.example",
+		"name": "Garden Fork Journal",
+		"subject": "The Saturday garden letter",
+		"body": "This week in the garden, we’re testing whether a blanket of leaves keeps the soil warm enough for winter spinach. In the mailbag, readers share their experiences saving pea seeds. You can unsubscribe from this weekly newsletter below.",
+		"expected": "other",
+		"newsletter": true,
+		"headers": {
+			"List-Id": "<saturday.garden-fork-journal.example>",
+			"Precedence": "list"
+		}
+	},
+	{
+		"id": "msg-025",
+		"from": "team@seam-photos.example",
+		"name": "Seam Photos",
+		"subject": "Turn those summer pictures into a book",
+		"body": "Your first hardcover photo book is half price this week. Try our new layouts and get free shipping when you spend $50. Start creating. Unsubscribe.",
+		"expected": "marketing",
+		"headers": {
+			"Precedence": "bulk"
+		}
+	},
+	{
+		"id": "msg-026",
+		"from": "store@woven-spoke.example",
+		"name": "Woven Spoke Bikes",
+		"subject": "Free tune-up with every bike this weekend",
+		"body": "Come see us Saturday for a test ride. Buy a bike and we'll throw in a spring tune-up. Browse bikes and book a ride now. Unsubscribe",
+		"expected": "marketing",
+		"headers": {
+			"Precedence": "bulk"
+		}
+	},
+	{
+		"id": "msg-027",
+		"from": "info@cloverlight-theatre.example",
+		"name": "Cloverlight Theatre",
+		"subject": "Tickets on sale now for spring shows",
+		"body": "Subscribers get early access to all three productions. Buy a season pass this week for 15% off and choose your seats before the public sale. Box office news | Unsubscribe",
+		"expected": "marketing",
+		"headers": {
+			"Precedence": "bulk"
+		}
+	},
+	{
+		"id": "msg-028",
+		"from": "shop@birchboot.example",
+		"name": "Birch Boot Co.",
+		"subject": "Take 20% off your next pair",
+		"body": "Our spring sale is here. Save on trail shoes, sandals and hiking socks through Sunday with code FRESH20. Shop the sale.\nYou're receiving this because you signed up for store offers. Unsubscribe",
+		"expected": "marketing",
+		"headers": {
+			"Precedence": "bulk"
+		}
+	},
+	{
+		"id": "msg-029",
+		"from": "accounts@cedarstack-storage.example",
+		"name": "Cedarstack Storage",
+		"subject": "Action required to keep your files",
+		"body": "Your subscription payment was declined again. Your account is past due and backups are paused. Please update your billing information within 24 hours to prevent account suspension.",
+		"expected": "important"
+	},
+	{
+		"id": "msg-030",
+		"from": "news@honeyridge-savings.example",
+		"name": "Honeyridge Savings",
+		"subject": "Earn a $150 bonus with a new checking account",
+		"body": "Open a qualifying checking account this month and set up direct deposit to earn your bonus. See eligibility and offer details. You can unsubscribe from marketing emails at any time.",
+		"expected": "marketing",
+		"headers": {
+			"Precedence": "bulk"
+		}
+	},
+	{
+		"id": "msg-031",
+		"from": "notices@pine-kettle-school.example",
+		"name": "Pine Kettle School",
+		"subject": "Early dismissal today at 12:30",
+		"body": "Due to the snowstorm, all students will be released at 12:30 p.m. today. Please arrange pickup now. Afternoon care and all after-school activities are canceled.",
+		"expected": "important"
+	},
+	{
+		"id": "msg-032",
+		"from": "billing@hillside-fiber.example",
+		"name": "Hillside Fiber",
+		"subject": "Your December bill is ready",
+		"body": "Your new statement is available. Account ending 6910. Total amount due $65.00. Autopay is scheduled for December 20. No action is needed.",
+		"expected": "receipts"
+	},
+	{
+		"id": "msg-033",
+		"from": "outage@ridgewater-coop.example",
+		"name": "Ridgewater Cooperative",
+		"subject": "Emergency water shutoff this afternoon",
+		"body": "A broken water main on Meadow Lane means water service at your address will be shut off at 2 PM today. Fill containers before then. We expect service to resume around 7 PM.",
+		"expected": "important"
+	},
+	{
+		"id": "msg-034",
+		"from": "alerts@honeyridge-savings.example",
+		"name": "Honeyridge Savings",
+		"subject": "Card locked after suspicious transaction",
+		"body": "We declined a $428.70 charge at Harvest Outfitters and temporarily locked your debit card ending in 7613. Please review the transaction in the app now so we can restore access to your card.",
+		"expected": "important"
+	},
+	{
+		"id": "msg-035",
+		"from": "editions@plain-wavelength.example",
+		"name": "Plain Wavelength",
+		"subject": "This week in community radio",
+		"body": "Our weekly roundup opens with an interview about restoring a century-old theater organ. Then we revisit the Saturday jazz program and share three listener letters on the history of the station. Listen to the archive. Unsubscribe",
+		"expected": "other",
+		"newsletter": true,
+		"headers": {
+			"List-Id": "<roundup.plain-wavelength.example>",
+			"Precedence": "list"
+		}
+	},
+	{
+		"id": "msg-036",
+		"from": "offers@bluecap-rail.example",
+		"name": "Bluecap Rail",
+		"subject": "A weekend away from $29",
+		"body": "Ready for a change of scenery? Book a fall getaway by Friday and save up to 40% on select departures. Browse deals. Manage email preferences.",
+		"expected": "marketing",
+		"headers": {
+			"Precedence": "bulk"
+		}
+	},
+	{
+		"id": "msg-037",
+		"from": "store@marble-moth.example",
+		"name": "Marble Moth",
+		"subject": "Shipping is free today only",
+		"body": "No minimum purchase. Treat your home to a new rug or a little something for the kitchen. Shop now, no coupon required. Manage preferences or unsubscribe.",
+		"expected": "marketing",
+		"headers": {
+			"Precedence": "bulk"
+		}
+	},
+	{
+		"id": "msg-038",
+		"from": "accounts@held-assets.example",
+		"name": "International Claims Bureau",
+		"subject": "Release of unclaimed funds in your name",
+		"body": "Dear Beneficiary, our search has identified you as the only remaining claimant of a dormant estate valued at 4.2 million dollars. Contact the undersigned to arrange the release fee. Strict confidentiality is required.",
+		"expected": "junk",
+		"auth": "none"
+	},
+	{
+		"id": "msg-039",
+		"from": "debt@fresh-ledger-relief.example",
+		"name": "Fresh Ledger",
+		"subject": "Erase your entire card balance today",
+		"body": "New federal debt loophole! All US residents are pre-approved to have their debts wiped out, regardless of income or credit history. Our agents are standing by to enroll you now.",
+		"expected": "junk",
+		"headers": {
+			"Precedence": "bulk"
+		}
+	},
+	{
+		"id": "msg-040",
+		"from": "editor@west-brook-post.example",
+		"name": "West Brook Post",
+		"subject": "The morning edition | A new home for the library",
+		"body": "The council voted Monday to convert the old train depot into a library branch. Our reporter walked through the building with the architect. Also today, a look at how local farms are managing the dry fall.\nYou subscribe to our weekday briefing. Unsubscribe.",
+		"expected": "other",
+		"newsletter": true,
+		"headers": {
+			"List-Id": "<morning.west-brook-post.example>",
+			"Precedence": "list"
+		}
+	},
+	{
+		"id": "msg-041",
+		"from": "alerts@winner-vault.example",
+		"name": "Rewards Survey",
+		"subject": "A new tablet for just $2 shipping",
+		"body": "You have been selected as one of our lucky 100 visitors today. Answer three simple questions and get a brand new tablet FREE! Pay only a small shipping charge to receive your prize.",
+		"expected": "junk",
+		"headers": {
+			"Precedence": "bulk"
+		}
+	},
+	{
+		"id": "msg-042",
+		"from": "orders@birchboot.example",
+		"name": "Birch Boot Co.",
+		"subject": "Order confirmation #BB-80312",
+		"body": "Thank you for your order. We’re getting your trail shoes ready and will email you when they ship. Subtotal $88.00, tax $6.16, shipping $0.00. Total $94.16 charged to your card ending in 4829.",
+		"expected": "receipts"
+	},
+	{
+		"id": "msg-043",
+		"from": "billing@hillside-fiber.example",
+		"name": "Hillside Fiber",
+		"subject": "Your automatic payment failed",
+		"body": "We were unable to process your $65.00 payment for home internet service. Update your payment method by 5 p.m. tomorrow to avoid a service interruption.",
+		"expected": "important"
+	},
+	{
+		"id": "msg-044",
+		"from": "letters@slow-skillet.example",
+		"name": "The Slow Skillet",
+		"subject": "Sunday newsletter: what to do with the last tomatoes",
+		"body": "The trick to a late-season tomato sauce is to roast the fruit until the edges catch. This week I tried three different pans and found the old metal one worked best. Read on for the recipe and notes from my kitchen.\nManage subscription | Unsubscribe",
+		"expected": "other",
+		"newsletter": true,
+		"headers": {
+			"List-Id": "<weekly.slow-skillet.example>",
+			"Precedence": "list"
+		}
+	},
+	{
+		"id": "msg-045",
+		"from": "rewards@braid-roasters.example",
+		"name": "Braid Coffee",
+		"subject": "A birthday treat for you ☕",
+		"body": "Happy birthday month! Bring this coupon to any cafe for a free small latte with the purchase of a pastry. Valid through the last day of the month. Manage rewards emails.",
+		"expected": "marketing",
+		"headers": {
+			"Precedence": "bulk"
+		}
+	},
+	{
+		"id": "msg-046",
+		"from": "access@honeyridge-savings.example",
+		"name": "Honeyridge Savings",
+		"subject": "Your one-time passcode",
+		"body": "Enter 684137 to finish signing in to online banking. This code expires in 10 minutes. We will never call to ask for this code.",
+		"expected": "important"
+	},
+	{
+		"id": "msg-047",
+		"from": "refund@tax-office-rebate.example",
+		"name": "Tax Refund Unit",
+		"subject": "Tax refund approved: $1,870.00",
+		"body": "Dear taxpayer, an overpayment has been found. Reply with your bank details today to receive an immediate refund. After today your refund will be cancelled automatically.",
+		"expected": "junk",
+		"auth": "fail"
+	},
+	{
+		"id": "msg-048",
+		"from": "offers@cedarstack-storage.example",
+		"name": "Cedarstack Storage",
+		"subject": "Save 30% when you go annual",
+		"body": "Switch your plan to annual billing this week and keep more room in your budget. Get the offer in account settings. No changes have been made to your subscription. Unsubscribe.",
+		"expected": "marketing",
+		"headers": {
+			"Precedence": "bulk"
+		}
+	},
+	{
+		"id": "msg-049",
+		"from": "trips@bluecap-rail.example",
+		"name": "Bluecap Rail",
+		"subject": "Train 63 has been canceled",
+		"body": "Your train to Lake Point scheduled to leave at 4:40 pm today has been canceled due to a track closure. Please choose another train before heading to the station. Your ticket is valid on the next available departure.",
+		"expected": "important"
+	},
+	{
+		"id": "msg-050",
+		"from": "deals@trail-stitch.example",
+		"name": "Trail Stitch",
+		"subject": "Back in stock — the packable rain shell",
+		"body": "You asked us to let you know when the blue shell was available again in medium. It’s back! Shop now while supplies last. Turn off stock alerts.",
+		"expected": "marketing"
+	},
+	{
+		"id": "msg-051",
+		"from": "tracking@lark-trunk.example",
+		"name": "Lark Trunk",
+		"subject": "Part of your order is on the way",
+		"body": "We shipped one item from order LT-2117 today. The cotton sweater is expected to arrive in 3–4 business days. The scarf will ship separately at no extra charge.",
+		"expected": "receipts",
+		"shipping": true
+	},
+	{
+		"id": "msg-052",
+		"from": "promos@wave-followers.example",
+		"name": "Wave Social",
+		"subject": "10K followers overnight for $19",
+		"body": "We sell instant followers, likes and five star reviews on all major platforms. Any account, any niche. Buy 1,000 likes and we double your order free. Contact our sales team for the rate card.",
+		"expected": "junk",
+		"headers": {
+			"Precedence": "bulk"
+		}
+	},
+	{
+		"id": "msg-053",
+		"from": "relief@midnight-pill-shop.example",
+		"name": "Midnight Pharmacy",
+		"subject": "Meds without a prescription - 85% off",
+		"body": "Order prescription pills online without a doctor or prescription. Overnight delivery anywhere, discrete packaging. Buy three boxes get two free! Unsubscribe from these offers at any time.",
+		"expected": "junk",
+		"headers": {
+			"Precedence": "bulk"
+		}
+	},
+	{
+		"id": "msg-054",
+		"from": "garden@hill-lane-house.example",
+		"name": "Hill Lane Neighbors",
+		"subject": "Re: borrowing the ladder",
+		"body": "Of course, it's in the shed behind the bikes. Keep it through the weekend if you need it. We won't be painting until next month.",
+		"expected": "other",
+		"auth": "none"
+	},
+	{
+		"id": "msg-055",
+		"from": "family@mulberry-flat.example",
+		"name": "Mulberry Flat",
+		"subject": "Photos from the lake",
+		"body": "Finally sorted through the pictures from our trip. I attached the ones from the picnic and the canoe ride. Can you send me that one of the dog asleep on the dock?",
+		"expected": "other"
+	},
+	{
+		"id": "msg-056",
+		"from": "billing@fernway-clinic.example",
+		"name": "Fernway Family Clinic",
+		"subject": "Your patient statement is available",
+		"body": "We applied the insurance payment for your last visit. Your remaining balance is $25.00, due in 30 days. Sign in to your patient portal to view the itemized bill or make a payment.",
+		"expected": "receipts"
+	},
+	{
+		"id": "msg-057",
+		"from": "post@swallows-end-books.example",
+		"name": "Swallow’s End Books",
+		"subject": "Preorder our winter mystery box",
+		"body": "Three staff picks, a signed bookplate and a surprise gift, all for $42. Reserve your box today. Quantities are limited. Unsubscribe from shop news.",
+		"expected": "marketing",
+		"headers": {
+			"Precedence": "bulk"
+		}
+	},
+	{
+		"id": "msg-058",
+		"from": "kitchen@orchard-cottage.example",
+		"name": "Orchard Cottage",
+		"subject": "Sunday soup",
+		"body": "We were thinking of making the lentil soup again on Sunday. Does that work for everyone? I can bring the big pot and some bread if you have bowls.",
+		"expected": "other"
+	},
+	{
+		"id": "msg-059",
+		"from": "store@woven-spoke.example",
+		"name": "Woven Spoke Bikes",
+		"subject": "Receipt for your repair",
+		"body": "We received your payment of $74.00 for work order 1938. New tube $9, brake adjustment $25, labor $40. Balance owed $0.00. Thanks for supporting the shop.",
+		"expected": "receipts",
+		"auth": "none"
+	},
+	{
+		"id": "msg-060",
+		"from": "identity@ridgetop-public-library.example",
+		"name": "Ridgetop Library",
+		"subject": "Confirm your email address",
+		"body": "Here's the verification code for your new library account:\n\n072514\n\nIt expires after 20 minutes. Keep this window open until you finish registration.",
+		"expected": "important"
+	},
+	{
+		"id": "msg-061",
+		"from": "notice@juniper-parcel.example",
+		"name": "Juniper Parcel",
+		"subject": "Out for delivery today",
+		"body": "Your package from Tumble Paper is out for delivery. Expect it between 11:30 AM and 3:30 PM today. Tracking ID JP650429817. No signature is required.",
+		"expected": "receipts",
+		"shipping": true
+	},
+	{
+		"id": "msg-062",
+		"from": "billing@ridgewater-coop.example",
+		"name": "Ridgewater Cooperative",
+		"subject": "Water service invoice for November",
+		"body": "Invoice 60739 covers October 31 through November 30. Water usage $38.10, sewer $19.20. Balance due $57.30 on December 27. Thank you for using paperless billing.",
+		"expected": "receipts"
+	},
+	{
+		"id": "msg-063",
+		"from": "notify@north-cartage.example",
+		"name": "North Cartage",
+		"subject": "Delivery rescheduled for Thursday",
+		"body": "Your order from Marble Moth is still in transit. Weather has delayed the truck by a day. New delivery estimate Thursday, 9 AM to 1 PM. Tracking number MT88347102.",
+		"expected": "receipts",
+		"shipping": true
+	},
+	{
+		"id": "msg-064",
+		"from": "hello@clean-link-bazaar.example",
+		"name": "Link Bazaar",
+		"subject": "Guest posts on 3,000 high authority sites",
+		"body": "Hi Sir/Madam, are you buying backlinks this month? I sell permanent dofollow links on thousands of news blogs with instant publishing. Reply for my complete price sheet.",
+		"expected": "junk",
+		"auth": "none"
+	},
+	{
+		"id": "msg-065",
+		"from": "updates@tumble-paper.example",
+		"name": "Tumble Paper",
+		"subject": "New arrivals: the garden collection",
+		"body": "Meet our six new botanical prints, now available as cards and notebooks. Shop the collection before it sells out. You are subscribed to product releases. Unsubscribe",
+		"expected": "marketing",
+		"headers": {
+			"Precedence": "bulk"
+		}
+	},
+	{
+		"id": "msg-066",
+		"from": "volunteers@birch-lane-garden.example",
+		"name": "Birch Lane Community Garden",
+		"subject": "Seed swap recap",
+		"body": "Thanks to everyone who came to the seed swap. We had enough beans and squash left over to share with the school garden. The tray labels are back in the tool shed.",
+		"expected": "other",
+		"auth": "none"
+	},
+	{
+		"id": "msg-067",
+		"from": "hello@marble-moth.example",
+		"name": "Marble Moth",
+		"subject": "Still thinking about that lamp?",
+		"body": "You left the moss green reading lamp in your cart. Good news, it’s still available. Finish your order today and shipping is on us. Return to cart.",
+		"expected": "marketing"
+	},
+	{
+		"id": "msg-068",
+		"from": "team@swift-indexing.example",
+		"name": "Swift Indexing Team",
+		"subject": "About your website rankings",
+		"body": "Hello Webmaster, I checked your site and found many errors that are costing you traffic. We guarantee first position on every search engine in 7 days. Can I email the package prices?",
+		"expected": "junk",
+		"auth": "none"
+	},
+	{
+		"id": "msg-069",
+		"from": "hello@meadowcup-kitchen.example",
+		"name": "Meadowcup Kitchen",
+		"subject": "Dinner plans? Take $10 off tonight",
+		"body": "Order from the new dinner menu for pickup and get $10 off $35 or more. Use promo code SUPPERTIME at checkout. One per customer. Unsubscribe.",
+		"expected": "marketing",
+		"headers": {
+			"Precedence": "bulk"
+		}
+	},
+	{
+		"id": "msg-070",
+		"from": "club@riverpantry.example",
+		"name": "River Pantry Rewards",
+		"subject": "Your weekly deals are in",
+		"body": "Members save $3 on coffee and get two pints of strawberries for the price of one. Clip this week’s coupons before your next trip. Offers end Tuesday. Unsubscribe",
+		"expected": "marketing",
+		"headers": {
+			"Precedence": "bulk"
+		}
+	},
+	{
+		"id": "msg-071",
+		"from": "no-reply@admin-msg-center.example",
+		"name": "Mail System Administrator",
+		"subject": "Your incoming mail will be deleted",
+		"body": "We are shutting down all unverified mailboxes at 6 PM. To avoid loss of your stored messages you must confirm your mailbox password immediately. Failure to comply means permanent deletion.",
+		"expected": "junk",
+		"auth": "fail"
+	},
+	{
+		"id": "msg-072",
+		"from": "dispatch@copper-skillet-box.example",
+		"name": "Copper Skillet Box",
+		"subject": "This week’s box just left our kitchen",
+		"body": "Your meal kit for order CK-9914 has shipped. Follow its progress with tracking number NC39288540. Expected arrival tomorrow by 8 PM. Refrigerate the ingredients on arrival.",
+		"expected": "receipts",
+		"shipping": true
+	},
+	{
+		"id": "msg-073",
+		"from": "contact@found-coin-claims.example",
+		"name": "Recovery Department",
+		"subject": "We found your missing crypto balance",
+		"body": "This is a second attempt to inform you of an abandoned wallet containing 8.3 BTC linked to your email address. A refundable processing payment is required before we can release your assets.",
+		"expected": "junk",
+		"auth": "none"
+	},
+	{
+		"id": "msg-074",
+		"from": "news@hillside-fiber.example",
+		"name": "Hillside Fiber",
+		"subject": "More speed for movie night",
+		"body": "Upgrade to our fastest internet plan and get your first three months for $45 a month. Exclusive offer for existing customers. See plans. Opt out of promotional email.",
+		"expected": "marketing",
+		"headers": {
+			"Precedence": "bulk"
+		}
+	},
+	{
+		"id": "msg-075",
+		"from": "deliveries@riverpantry.example",
+		"name": "River Pantry",
+		"subject": "Your groceries have been delivered",
+		"body": "Your shopper left 4 bags at the front door at 5:26 PM. Order RP-70183. Your final total after substitutions is $91.04. Your receipt is available in the app.",
+		"expected": "receipts",
+		"shipping": true
+	},
+	{
+		"id": "msg-076",
+		"from": "reservations@bluecap-rail.example",
+		"name": "Bluecap Rail",
+		"subject": "Booking confirmed – Lake Point to Pine Ridge",
+		"body": "Thank you for your purchase. Reservation BT6CQ, two adult round-trip tickets, coach seats 12A and 12B. Total paid $118.00. Your tickets are attached.",
+		"expected": "receipts"
+	},
+	{
+		"id": "msg-077",
+		"from": "hiring@daily-tap-staffing.example",
+		"name": "Daily Tap Recruitment",
+		"subject": "Work from home, $400 for 20 minutes",
+		"body": "Great news! You have been hired to rate products from your phone. No interview or experience required. There's a small activation deposit before we pay your first daily wage.",
+		"expected": "junk",
+		"headers": {
+			"Precedence": "bulk"
+		}
+	},
+	{
+		"id": "msg-078",
+		"from": "members@lucky-jet-reels.example",
+		"name": "Lucky Jet Reels",
+		"subject": "500 FREE SPINS + 300% bonus",
+		"body": "Your private casino invitation has arrived. No deposit needed to start winning real cash! Activate your jackpot bonus now. No signup required.",
+		"expected": "junk",
+		"headers": {
+			"Precedence": "bulk"
+		}
+	},
+	{
+		"id": "msg-079",
+		"from": "billing@cedarstack-storage.example",
+		"name": "Cedarstack Storage",
+		"subject": "Payment received for your monthly plan",
+		"body": "Your subscription renewed today. We charged $4.99 to your card ending in 8224 for 200 GB of storage. Receipt CS-10093. Next charge January 12.",
+		"expected": "receipts"
+	},
+	{
+		"id": "msg-080",
+		"from": "art@copper-pine-pottery.example",
+		"name": "Copper Pine Pottery",
+		"subject": "Glaze samples",
+		"body": "The pale green sample came out a little darker on the second firing. I put the two mugs side by side in the attached photo. Which finish do you like better?",
+		"expected": "other"
+	},
+	{
+		"id": "msg-081",
+		"from": "codes@wheeltree.example",
+		"name": "Wheeltree",
+		"subject": "Finish setting up your new device",
+		"body": "Your security code is 968422. Please enter it in the app within the next 10 minutes to complete device verification.",
+		"expected": "important"
+	},
+	{
+		"id": "msg-082",
+		"from": "brief@local-lens.example",
+		"name": "Local Lens",
+		"subject": "Your Friday neighborhood digest",
+		"body": "In this edition: the footbridge reopens, the youth orchestra names a new conductor, and a map of the best paths for seeing fall color. Our photo of the week comes from the east end of the park.\nForwarded by a friend? Subscribe to Local Lens. Unsubscribe",
+		"expected": "other",
+		"newsletter": true,
+		"headers": {
+			"List-Id": "<friday.local-lens.example>",
+			"Precedence": "list"
+		}
+	},
+	{
+		"id": "msg-083",
+		"from": "payments@cedar-kite-camp.example",
+		"name": "Cedar Kite Day Camp",
+		"subject": "Payment declined — your spot is on hold until noon",
+		"body": "The card payment for next week’s camp was declined. We can hold your registration until noon today. Please choose another payment method before then or your spot will go to the waitlist.",
+		"expected": "important"
+	},
+	{
+		"id": "msg-084",
+		"from": "hello@copper-skillet-box.example",
+		"name": "Copper Skillet Box",
+		"subject": "Your first three boxes are 50% off",
+		"body": "Make weeknights easier with ten new recipes each week. Sign up today for half off your first three meal kit deliveries, plus free shipping on the first box. Unsubscribe",
+		"expected": "marketing",
+		"headers": {
+			"Precedence": "bulk"
+		}
+	},
+	{
+		"id": "msg-085",
+		"from": "news@glossy-replicas.example",
+		"name": "Watch Outlet",
+		"subject": "Designer watches, same logos, $39",
+		"body": "Top quality replica watches and handbags direct from factory. 1:1 copies, original boxes and papers. We ship worldwide in plain packaging. Ask for wholesale list.",
+		"expected": "junk",
+		"headers": {
+			"Precedence": "bulk"
+		}
+	},
+	{
+		"id": "msg-086",
+		"from": "dispatch@ridgeline-almanac.example",
+		"name": "Ridgeline Almanac",
+		"subject": "Field notes #42 — where the swifts go",
+		"body": "By the first cold night the chimneys in the valley were quiet again. In this issue we follow the migration south and hear from volunteers who spent September counting birds at dusk.\nYou are receiving the monthly field notes. Unsubscribe",
+		"expected": "other",
+		"newsletter": true,
+		"headers": {
+			"List-Id": "<dispatch.ridgeline-almanac.example>",
+			"Precedence": "list"
+		}
+	},
+	{
+		"id": "msg-087",
+		"from": "tracking@juniper-parcel.example",
+		"name": "Juniper Parcel",
+		"subject": "Shipment update for JP774028162",
+		"body": "Your package is in transit. It arrived at our North Valley sorting center at 1:18 AM today and is scheduled for delivery on Friday. Sender: Swallow’s End Books.",
+		"expected": "receipts",
+		"shipping": true
+	},
+	{
+		"id": "msg-088",
+		"from": "hello@sunset-patch.example",
+		"name": "Sunset Patch",
+		"subject": "Re: the discount code for the pool",
+		"body": "I found the email from the pool but the discount code expired in August. We can just pay at the gate if we decide to go. Let me know what you think.",
+		"expected": "other"
+	},
+	{
+		"id": "msg-089",
+		"from": "orders@swallows-end-books.example",
+		"name": "Swallow’s End Books",
+		"subject": "Your order is ready for pickup",
+		"body": "Order B-4037 is paid in full and waiting at our downtown counter. We’ll hold your two books for 10 days. Please bring your order confirmation when you stop by.",
+		"expected": "receipts"
+	},
+	{
+		"id": "msg-090",
+		"from": "prize@mobile-luck.example",
+		"name": "Text Winner Notification",
+		"subject": "Final notice, ticket 811A",
+		"body": "YOUR EMAIL IS A WINNER in the international mobile lottery. Your cash prize of GBP 890,000 is waiting. The claims office closes this evening.",
+		"expected": "junk",
+		"auth": "fail"
+	},
+	{
+		"id": "msg-091",
+		"from": "mail@lark-trunk.example",
+		"name": "Lark Trunk",
+		"subject": "Your exclusive discount code is 820614",
+		"body": "Use this one-time coupon at checkout for $25 off any order over $100. Shop our holiday sale before midnight. You signed up for Lark Trunk offers. Unsubscribe.",
+		"expected": "marketing",
+		"headers": {
+			"Precedence": "bulk"
+		}
+	},
+	{
+		"id": "msg-092",
+		"from": "returns@trail-stitch.example",
+		"name": "Trail Stitch",
+		"subject": "Refund issued for order TS-9328",
+		"body": "We received your return and issued a refund of $67.80 to your original payment method. Allow 3 to 5 business days for the credit to appear on your statement.",
+		"expected": "receipts"
+	},
+	{
+		"id": "msg-093",
+		"from": "desk@pine-kettle-school.example",
+		"name": "Pine Kettle School",
+		"subject": "Class photo copies",
+		"body": "Thanks for checking on the extra class photos. I found two copies in the office and will send them home in the folder on Friday. Have a good week!",
+		"expected": "other"
+	},
+	{
+		"id": "msg-094",
+		"from": "orders@marble-moth.example",
+		"name": "Marble Moth",
+		"subject": "Good news, your order has shipped",
+		"body": "Your reading lamp is on the way. Order MM-9042 left our warehouse this morning. Tracking number MT88347102. Estimated delivery Wednesday. Track your shipment in your order history.",
+		"expected": "receipts",
+		"shipping": true
+	},
+	{
+		"id": "msg-095",
+		"from": "books@ridgetop-public-library.example",
+		"name": "Ridgetop Library",
+		"subject": "Your hold is available",
+		"body": "The book you requested is on the hold shelf at the West Branch. You have seven days to pick it up. Bring your library card and check out at the desk or the self-service station.",
+		"expected": "other"
+	},
+	{
+		"id": "msg-096",
+		"from": "hello@bench-bird.example",
+		"name": "Bench Bird Woodshop",
+		"subject": "Re: table measurements",
+		"body": "I measured the space this morning. There’s room for a 60 inch top if we leave a little clearance on either end. I’m attaching a sketch so you can see what I mean.",
+		"expected": "other"
+	},
+	{
+		"id": "msg-097",
+		"from": "rewards@pondside-play.example",
+		"name": "Pondside Playhouse",
+		"subject": "Bring a friend for free this Friday",
+		"body": "Buy one afternoon play pass and the second is on us. Book your time online with code PLAYDATE. Offer valid for members of our family mailing list. Unsubscribe",
+		"expected": "marketing",
+		"headers": {
+			"Precedence": "bulk"
+		}
+	},
+	{
+		"id": "msg-098",
+		"from": "support@emergency-pc-renewals.example",
+		"name": "PC Care Billing",
+		"subject": "Invoice paid – annual computer protection $469.95",
+		"body": "Dear valued user, your checking account has been debited for three years of premium device support. If you did not authorize this order phone the refund department within 30 minutes. Do not contact your bank.",
+		"expected": "junk",
+		"auth": "fail"
+	},
+	{
+		"id": "msg-099",
+		"from": "stock@juniper-penny-club.example",
+		"name": "Hot Stock Dispatch",
+		"subject": "Buy before the opening bell!!!",
+		"body": "Confidential penny stock tip. This tiny company is about to jump 900% on news that has not been announced yet. Load up now before the crowd finds out. Guaranteed winner.",
+		"expected": "junk",
+		"headers": {
+			"Precedence": "bulk"
+		}
+	},
+	{
+		"id": "msg-100",
+		"from": "repair@mill-row-house.example",
+		"name": "Mill Row House",
+		"subject": "Re: package delivered next door",
+		"body": "That was ours, thanks for grabbing it. I'll swing by after dinner on my walk. Leave it on the porch if you're out.",
+		"expected": "other",
+		"auth": "none"
+	}
+]

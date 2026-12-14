@@ -1,0 +1,481 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// The admin page: signed-in devices, connected agents and
+// passkeys, with revoke and delete, and passkey registration. Behind Cloudflare Access.
+
+import { Hono } from "hono";
+import {
+	canProvisionAccess,
+	canProvisionAgentKeys,
+	canRevokeMcpSessions,
+	mintAgentToken,
+	revokeAgentToken,
+	revokeMcpSessions,
+} from "../access-provision";
+import { isDeliveryEventKind } from "../account/bounces";
+import { accountStub } from "../account/stub";
+import { directory, household } from "../household/model";
+import { CAP_CALENDAR, CAP_CORE, CAP_SETTINGS, CAP_TRIAGE } from "../jmap/protocol";
+import { type Bindings, listGrants, revokeGrant } from "../mcp/oauth";
+import type { AssertionInput, RegistrationInput } from "../passkeys";
+import { pushRoutes } from "../push/envelope";
+import { ADMIN_CSS, ADMIN_JS } from "./app";
+import { connectEnabled } from "./google";
+import { serverQR } from "./server-qr";
+import { portal, SHELL_CSS, SHELL_JS } from "./shell";
+
+// Guarded by requireSettingsLogin (src/admin/guard.ts), mounted once on /admin/* in src/index.ts.
+export const adminRoutes = new Hono<{ Bindings: Bindings }>();
+
+const SECURITY = {
+	"cache-control": "no-store",
+	"x-frame-options": "DENY",
+	"content-security-policy":
+		"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+	"referrer-policy": "no-referrer",
+};
+
+const page = (env: Env) => `<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>My account · Courier</title>
+<link rel="stylesheet" href="/admin/shell.css">
+<link rel="stylesheet" href="/admin/app.css">
+<body>${portal(env, "home", '<div id="app"></div>')}
+<script src="/admin/app.js"></script>`;
+
+/** Secrets the admin page reports as set or not. Their values are never sent. */
+const SECRETS: [keyof Env & string, string][] = [
+	["JMAP_TOKEN", "Owner sign-in"],
+	["GOOGLE_OAUTH_CLIENT", "Connecting Google accounts"],
+	["GOOGLE_TOKEN_KEY", "Sealing Google tokens"],
+	["MAIL_SMTP_KEY", "Sealing SMTP server passwords"],
+	["GOOGLE_CALENDAR_OAUTH", "Google account from before accounts"],
+	["FEED_URL_KEY", "Outside calendars"],
+	["APNS_KEY", "Alerts on iPhone and Mac"],
+	["TRACKING_HMAC_KEY", "Read status"],
+	["BACKUP_HMAC_KEY", "Signed backups"],
+	["ALERT_WEBHOOK_URL", "Operator alerts"],
+	["FEEDBACK_GITHUB_TOKEN", "In-app feedback"],
+];
+
+/**
+ * The JMAP methods the admin page may call (POST /admin/api/jmap). They only run as the
+ * signed-in mailbox owner, even for a server admin.
+ */
+const ADMIN_METHODS =
+	/^(CalendarSyncRule\/(get|set|preview)|CalendarAccount\/(get|set)|GoogleCalendarSync\/(get|set)|Setting\/(get|query|set)|Triage\/(previewSplits|retriage|classifications))$/;
+
+adminRoutes.get("/admin/", (c) =>
+	c.body(page(c.env), 200, { ...SECURITY, "content-type": "text/html; charset=utf-8" }),
+);
+adminRoutes.get("/admin", (c) => c.redirect("/admin/", 308));
+adminRoutes.get("/admin/shell.js", (c) =>
+	c.body(SHELL_JS, 200, { ...SECURITY, "content-type": "text/javascript; charset=utf-8" }),
+);
+adminRoutes.get("/admin/shell.css", (c) =>
+	c.body(SHELL_CSS, 200, { ...SECURITY, "content-type": "text/css; charset=utf-8" }),
+);
+adminRoutes.get("/admin/app.js", (c) =>
+	c.body(ADMIN_JS, 200, { ...SECURITY, "content-type": "text/javascript; charset=utf-8" }),
+);
+adminRoutes.get("/admin/app.css", (c) =>
+	c.body(ADMIN_CSS, 200, { ...SECURITY, "content-type": "text/css; charset=utf-8" }),
+);
+
+adminRoutes.get("/admin/server-qr.svg", (c) => {
+	const origin = new URL(c.env.PUBLIC_ORIGIN).origin;
+	const svg = serverQR(origin);
+	if (!svg || new URL(c.req.url).origin !== origin) return c.notFound();
+	return c.body(svg, 200, { ...SECURITY, "content-type": "image/svg+xml" });
+});
+
+adminRoutes.get("/admin/api/calendar", async (c) =>
+	c.json(
+		{
+			...(await accountStub(c.env).calendarAdmin()),
+			connectEnabled: connectEnabled(c.env),
+			legacyAccount: !!c.env.GOOGLE_CALENDAR_OAUTH,
+		},
+		200,
+		SECURITY,
+	),
+);
+
+adminRoutes.get("/admin/api/calendar-conflicts/:id", async (c) => {
+	const data = await accountStub(c.env).calendarConflictData(c.req.param("id"));
+	if (!data) return c.text("Not found", 404, SECURITY);
+	return new Response(data, {
+		headers: {
+			...SECURITY,
+			"content-type": "text/calendar; charset=utf-8",
+			"content-disposition": 'attachment; filename="local-edit.ics"',
+		},
+	});
+});
+adminRoutes.delete("/admin/api/calendar-conflicts/:id", async (c) => {
+	await accountStub(c.env).dismissCalendarConflict(c.req.param("id"));
+	return c.body(null, 204, SECURITY);
+});
+adminRoutes.post("/admin/api/forwards/dismiss", async (c) => {
+	const b = await c.req.json().catch(() => null);
+	if (
+		typeof b?.emailId !== "string" ||
+		typeof b.ruleId !== "string" ||
+		typeof b.destination !== "string" ||
+		!Number.isSafeInteger(b.at)
+	)
+		return c.text("bad JSON", 400, SECURITY);
+	await accountStub(c.env).dismissForward(b.emailId, b.ruleId, b.destination, b.at);
+	return c.body(null, 204, SECURITY);
+});
+
+adminRoutes.get("/admin/api/sorting", async (c) =>
+	c.json(await accountStub(c.env).sortingAdmin(), 200, SECURITY),
+);
+
+adminRoutes.get("/admin/api/mail", async (c) => {
+	const mail = await accountStub(c.env).mailAdmin();
+	if (!household(c.env)) return c.json(mail, 200, SECURITY);
+	const assigned = c.env.ALLOWED_SENDERS.split(",").filter(Boolean);
+	return c.json(
+		{ ...mail, assigned, sendAs: mail.sendAs.filter((address) => assigned.includes(address)) },
+		200,
+		SECURITY,
+	);
+});
+
+adminRoutes.post("/admin/api/smtp-servers", async (c) => {
+	const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+	if (!body || typeof body !== "object" || Array.isArray(body))
+		return c.text("bad JSON", 400, SECURITY);
+	try {
+		return c.json(await accountStub(c.env).createSmtpServer(body), 201, SECURITY);
+	} catch (e) {
+		const msg = (e as Error).message || String(e);
+		const status = msg.includes("MAIL_SMTP_KEY is not set") ? 503 : 400;
+		return c.text(msg, status, SECURITY);
+	}
+});
+
+adminRoutes.post("/admin/api/smtp-servers/test", async (c) => {
+	const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+	if (!body || typeof body !== "object" || Array.isArray(body))
+		return c.text("bad JSON", 400, SECURITY);
+	return c.json(await accountStub(c.env).testSmtpServer(body), 200, SECURITY);
+});
+
+adminRoutes.put("/admin/api/smtp-servers/:id", async (c) => {
+	const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+	if (!body || typeof body !== "object" || Array.isArray(body))
+		return c.text("bad JSON", 400, SECURITY);
+	try {
+		const updated = await accountStub(c.env).updateSmtpServer(c.req.param("id"), body);
+		if (!updated) return c.text("not found", 404, SECURITY);
+		return c.json(updated, 200, SECURITY);
+	} catch (e) {
+		const msg = (e as Error).message || String(e);
+		const status = msg.includes("MAIL_SMTP_KEY is not set") ? 503 : 400;
+		return c.text(msg, status, SECURITY);
+	}
+});
+
+adminRoutes.post("/admin/api/smtp-servers/:id/test", async (c) => {
+	const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+	return c.json(
+		await accountStub(c.env).testSmtpServer(
+			body && typeof body === "object" && !Array.isArray(body) ? body : {},
+			c.req.param("id"),
+		),
+		200,
+		SECURITY,
+	);
+});
+
+adminRoutes.delete("/admin/api/smtp-servers/:id", async (c) => {
+	const res = await accountStub(c.env).deleteSmtpServer(c.req.param("id"));
+	if (res === "notFound") return c.text("not found", 404, SECURITY);
+	if (res === "inUse")
+		return c.text("Remove or reassign addresses using this server first", 409, SECURITY);
+	return c.body(null, 204, SECURITY);
+});
+
+adminRoutes.post("/admin/api/calendars", async (c) => {
+	const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+	const name = typeof body?.name === "string" ? body.name.trim().slice(0, 255) : "";
+	if (!name) return c.text("name is required", 400, SECURITY);
+	const color =
+		typeof body?.color === "string" && /^#[0-9a-fA-F]{6}$/.test(body.color) ? body.color : null;
+	const id = await accountStub(c.env).createCalendar(name, color);
+	if (!id) return c.text("calendar limit reached", 409, SECURITY);
+	return c.json({ id }, 201, SECURITY);
+});
+
+adminRoutes.get("/admin/api/google/accounts/:id/calendars", async (c) => {
+	try {
+		return c.json(await accountStub(c.env).googleCalendarList(c.req.param("id")), 200, SECURITY);
+	} catch (e) {
+		return c.text(`Google didn't answer: ${(e as Error).message}`, 502, SECURITY);
+	}
+});
+
+adminRoutes.post("/admin/api/jmap", async (c) => {
+	const body = (await c.req.json().catch(() => null)) as { methodCalls?: unknown } | null;
+	const calls = body?.methodCalls;
+	if (!Array.isArray(calls) || calls.length === 0 || calls.length > 8)
+		return c.text("methodCalls is required", 400, SECURITY);
+	const methodCalls: [string, Record<string, unknown>, string][] = [];
+	for (const call of calls) {
+		if (!Array.isArray(call) || typeof call[0] !== "string" || !ADMIN_METHODS.test(call[0]))
+			return c.text("method not allowed here", 403, SECURITY);
+		const args = call[1] && typeof call[1] === "object" ? (call[1] as Record<string, unknown>) : {};
+		methodCalls.push([call[0], { ...args, accountId: c.env.ACCOUNT_ID }, String(call[2] ?? "0")]);
+	}
+	const res = await accountStub(c.env).jmap(
+		{ using: [CAP_CORE, CAP_CALENDAR, CAP_SETTINGS, CAP_TRIAGE], methodCalls },
+		{ kind: "owner" },
+	);
+	return c.body(res.body, res.status as 200, { ...SECURITY, "content-type": "application/json" });
+});
+
+function setupState(env: Env) {
+	if (!household(env)) {
+		return { secrets: SECRETS.map(([name, use]) => ({ name, use, set: !!env[name] })) };
+	}
+	return {
+		operator: !!env.HOUSEHOLD?.operator,
+		address: env.HOUSEHOLD?.boxes[0]?.address,
+		appLinks: env.HOUSEHOLD?.appLinks ?? { testFlight: null, source: null },
+		shared: (env.HOUSEHOLD?.boxes.length ?? 0) > 1,
+		emailBound: !!env.EMAIL,
+		pushRoutes: pushRoutes(env),
+		devices: canProvisionAccess(env),
+	};
+}
+
+adminRoutes.get("/admin/api/state", async (c) =>
+	c.json(
+		{
+			household: household(c.env),
+			who: c.get("adminWho" as never) as string,
+			grants: await listGrants(c.env),
+			passkeys: await accountStub(c.env).passkeys(),
+			host: new URL(c.env.PUBLIC_ORIGIN).hostname,
+			...setupState(c.env),
+			googleSyncEnabled: household(c.env) ? connectEnabled(c.env) : !!c.env.GOOGLE_CALENDAR_OAUTH,
+			googleSyncs: await accountStub(c.env).googleCalendarSyncs(),
+		},
+		200,
+		SECURITY,
+	),
+);
+
+adminRoutes.get("/admin/api/google-calendar", async (c) =>
+	c.json(
+		{
+			enabled: household(c.env) ? connectEnabled(c.env) : !!c.env.GOOGLE_CALENDAR_OAUTH,
+			syncs: await accountStub(c.env).googleCalendarSyncs(),
+		},
+		200,
+		SECURITY,
+	),
+);
+
+adminRoutes.post("/admin/api/google-calendar", async (c) => {
+	let body: Record<string, unknown>;
+	try {
+		body = (await c.req.json()) as Record<string, unknown>;
+	} catch {
+		return c.text("bad JSON", 400, SECURITY);
+	}
+	try {
+		const res = await accountStub(c.env).upsertGoogleCalendarSync({
+			googleCalendarId: String(body.googleCalendarId ?? ""),
+			mode: body.mode === "two-way" || body.mode === "read-only" ? body.mode : "import-only",
+			...(typeof body.accountId === "string" ? { accountId: body.accountId } : {}),
+			...(typeof body.calendarSlug === "string" ? { calendarSlug: body.calendarSlug } : {}),
+			...(typeof body.name === "string" ? { name: body.name } : {}),
+			...(typeof body.color === "string" ? { color: body.color } : {}),
+			...(typeof body.intervalMinutes === "number"
+				? { intervalMinutes: body.intervalMinutes }
+				: {}),
+		});
+		return c.json(res, 201, SECURITY);
+	} catch (e) {
+		return c.text(`Google Calendar sync failed: ${(e as Error).message}`, 400, SECURITY);
+	}
+});
+
+adminRoutes.post("/admin/api/google-calendar/:id/resync", async (c) => {
+	const body = (await c.req.json().catch(() => ({}))) as { full?: unknown };
+	const res = await accountStub(c.env).resyncGoogleCalendar(c.req.param("id"), body.full === true);
+	if (!res) return c.text("not found", 404, SECURITY);
+	return c.json(res, 202, SECURITY);
+});
+
+adminRoutes.delete("/admin/api/google-calendar/:id", async (c) =>
+	c.body(null, (await accountStub(c.env).deleteGoogleCalendarSync(c.req.param("id"))) ? 204 : 404),
+);
+
+adminRoutes.delete("/admin/api/grants/:grantId", async (c) =>
+	c.body(null, (await revokeGrant(c.env, c.req.param("grantId"))) ? 204 : 404),
+);
+
+/** Agents on /mcp (docs/run.md): the endpoint, agent keys, and Access sign-ins. */
+adminRoutes.get("/admin/api/agents", async (c) => {
+	const access = !!String(c.env.ACCESS_MCP_AUD ?? "").trim();
+	return c.json(
+		{
+			url: `${new URL(c.env.PUBLIC_ORIGIN).origin}/mcp`,
+			signIn: access ? "access" : household(c.env) ? "off" : "passkey",
+			keysEnabled: access && canProvisionAgentKeys(c.env),
+			signOutEnabled: !household(c.env) && access && canRevokeMcpSessions(c.env),
+			...(await accountStub(c.env).agents()),
+		},
+		200,
+		SECURITY,
+	);
+});
+
+const agentName = (v: unknown) => (typeof v === "string" ? v.trim().slice(0, 64) : "");
+const agentConsent = (name: string) => `agent-key:${name}`;
+
+/** Options for navigator.credentials.get(), bound to the key's name. */
+adminRoutes.post("/admin/api/agents/options", async (c) => {
+	const body = (await c.req.json().catch(() => null)) as { name?: unknown } | null;
+	const name = agentName(body?.name);
+	if (!name) return c.text("name is required", 400, SECURITY);
+	const { challenge, ids } = await accountStub(c.env).passkeyChallenge(
+		"agent-key",
+		agentConsent(name),
+	);
+	if (!ids.length) return c.text("Add a passkey first", 409, SECURITY);
+	return c.json({ challenge, ids, rpId: new URL(c.env.PUBLIC_ORIGIN).hostname }, 200, SECURITY);
+});
+
+/**
+ * Creates an agent key after a passkey check: a Cloudflare Access Service Token in the MCP app's
+ * agent policy. The secret is in this answer only.
+ */
+adminRoutes.post("/admin/api/agents", async (c) => {
+	if (!String(c.env.ACCESS_MCP_AUD ?? "").trim() || !canProvisionAgentKeys(c.env))
+		return c.text(
+			"CF_ACCESS_AGENT_POLICY_ID or CF_ACCESS_PROVISION_TOKEN is not set",
+			501,
+			SECURITY,
+		);
+	const body = (await c.req.json().catch(() => null)) as {
+		name?: unknown;
+		assertion?: AssertionInput;
+	} | null;
+	const name = agentName(body?.name);
+	if (!name || !body?.assertion) return c.text("name and assertion are required", 400, SECURITY);
+	const stub = accountStub(c.env);
+	const checked = await stub.passkeyVerify(body.assertion, agentConsent(name), "agent-key");
+	if ("error" in checked) return c.text(`Passkey check failed: ${checked.error}`, 403, SECURITY);
+	let minted: Awaited<ReturnType<typeof mintAgentToken>>;
+	try {
+		minted = await mintAgentToken(c.env, name);
+	} catch (e) {
+		return c.text((e as Error).message, 502, SECURITY);
+	}
+	const id = await stub.agentKeyCreate(name, minted.tokenId, minted.clientId);
+	if (household(c.env))
+		await directory(c.env).associate(minted.clientId, c.env.ACCOUNT_ID, "key:" + id);
+	return c.json(
+		{ id, name, clientId: minted.clientId, clientSecret: minted.clientSecret },
+		201,
+		SECURITY,
+	);
+});
+
+/** Revokes an agent key: the Worker refuses it at once, then Cloudflare deletes the token. */
+adminRoutes.delete("/admin/api/agents/:id", async (c) => {
+	const tokenId = await accountStub(c.env).agentKeyRevoke(c.req.param("id"));
+	if (!tokenId) return c.body(null, 404, SECURITY);
+	if (household(c.env))
+		await directory(c.env).forgetAgent(c.env.ACCOUNT_ID, "key:" + c.req.param("id"));
+	try {
+		await revokeAgentToken(c.env, tokenId);
+	} catch (e) {
+		return c.text(
+			`Key refused here, but Cloudflare kept it: ${(e as Error).message}`,
+			502,
+			SECURITY,
+		);
+	}
+	return c.body(null, 204, SECURITY);
+});
+
+/** Signs out every agent that connected through Access sign-in (Managed OAuth). */
+adminRoutes.post("/admin/api/agents/sign-out", async (c) => {
+	// Household-wide sign-out goes through the server approval flow.
+	if (household(c.env)) return c.notFound();
+	try {
+		await revokeMcpSessions(c.env);
+	} catch (e) {
+		return c.text((e as Error).message, 502, SECURITY);
+	}
+	return c.body(null, 204, SECURITY);
+});
+
+/** Options for navigator.credentials.create(). */
+adminRoutes.post("/admin/api/passkeys/options", async (c) => {
+	const { challenge, ids } = await accountStub(c.env).passkeyChallenge("register");
+	const origin = new URL(c.env.PUBLIC_ORIGIN);
+	return c.json(
+		{
+			challenge,
+			rp: { id: origin.hostname, name: origin.hostname },
+			user: { id: c.env.ACCOUNT_ID, name: c.env.HOUSEHOLD?.boxes[0]?.address ?? c.env.ACCOUNT_ID },
+			exclude: ids,
+		},
+		200,
+		SECURITY,
+	);
+});
+
+adminRoutes.post("/admin/api/passkeys", async (c) => {
+	let input: RegistrationInput;
+	try {
+		input = (await c.req.json()) as RegistrationInput;
+	} catch {
+		return c.text("bad JSON", 400);
+	}
+	try {
+		return c.json(await accountStub(c.env).passkeyRegister(input), 201, SECURITY);
+	} catch (e) {
+		return c.text(`Passkey not added: ${(e as Error).message}`, 400);
+	}
+});
+
+adminRoutes.delete("/admin/api/passkeys/:id", async (c) =>
+	c.body(null, (await accountStub(c.env).passkeyDelete(c.req.param("id"))) ? 204 : 404),
+);
+
+/** Enqueues a re-triage pass over Inbox mail (`{"force": false}` limits to older rules). */
+adminRoutes.post("/admin/triage/retriage", async (c) => {
+	const body = (await c.req.json().catch(() => null)) as { force?: unknown } | null;
+	const force = body?.force !== false;
+	return c.json(await accountStub(c.env).startRetriage(force), 202, SECURITY);
+});
+
+/** Records a delivery lifecycle event (delivered, deferred, bounced, failed, complained, suppressed). */
+adminRoutes.post("/admin/delivery-event", async (c) => {
+	const body = (await c.req.json().catch(() => null)) as {
+		submissionId?: unknown;
+		recipient?: unknown;
+		event?: unknown;
+		detail?: unknown;
+		at?: unknown;
+	} | null;
+	if (!body || typeof body.recipient !== "string" || !isDeliveryEventKind(body.event)) {
+		return c.text("invalid delivery event", 400, SECURITY);
+	}
+	const res = await accountStub(c.env).recordDeliveryEvent({
+		recipient: body.recipient,
+		event: body.event,
+		...(typeof body.submissionId === "string" ? { submissionId: body.submissionId } : {}),
+		...(typeof body.detail === "string" ? { detail: body.detail } : {}),
+		...(typeof body.at === "number" ? { at: body.at } : {}),
+	});
+	return c.json(res, 200, SECURITY);
+});

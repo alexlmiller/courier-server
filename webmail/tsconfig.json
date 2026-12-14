@@ -1,0 +1,12 @@
+{
+	"extends": "../tsconfig.json",
+	"compilerOptions": {
+		"lib": ["ES2024", "DOM", "DOM.Iterable"],
+		"types": [],
+		"rootDir": "./src",
+		"outDir": "./public",
+		"noEmit": false,
+		"noEmitOnError": true
+	},
+	"include": ["src"]
+}

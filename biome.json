@@ -1,0 +1,19 @@
+{
+	"$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+	"files": {
+		"includes": [
+			"**",
+			"!worker-configuration.d.ts",
+			"!src/webmail-assets.gen.ts",
+			"!node_modules",
+			"!.wrangler",
+			"!.courier",
+			"!**/*.md",
+			"!src/mailcore/gen",
+			"!mailcore/target"
+		]
+	},
+	"formatter": { "indentStyle": "tab", "lineWidth": 100 },
+	"linter": { "enabled": true, "rules": { "preset": "recommended" } },
+	"assist": { "actions": { "source": { "organizeImports": "on" } } }
+}

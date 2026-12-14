@@ -1,0 +1,61 @@
+name: ci
+
+# Runs on main, on demand, when a PR leaves draft, and when a PR gets the run-ci label.
+# Pushes to a PR branch don't run it: run the local checks (AGENTS.md "Checks") instead.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  pull_request:
+    types: [ready_for_review, labeled]
+
+permissions:
+  contents: read
+
+# A pull_request event that runs no job (another label) gets its own group, so it never cancels a
+# real run.
+concurrency:
+  group: ci-${{ github.ref }}-${{ (github.event_name != 'pull_request' || github.event.action == 'ready_for_review' || github.event.label.name == 'run-ci') && 'run' || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    if: github.event_name != 'pull_request' || github.event.action == 'ready_for_review' || github.event.label.name == 'run-ci'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Generated binding types are current
+        run: pnpm cf-typegen && git diff --exit-code worker-configuration.d.ts
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm check-docs
+      - run: pnpm test
+
+  maildir-export:
+    if: github.event_name != 'pull_request' || github.event.action == 'ready_for_review' || github.event.label.name == 'run-ci'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - run: python3 -m unittest discover tools/maildir-export
+
+  mailcore:
+    if: github.event_name != 'pull_request' || github.event.action == 'ready_for_review' || github.event.label.name == 'run-ci'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - name: Generated WASM matches the Rust sources
+        run: test "$(scripts/mailcore-source-hash.sh)" = "$(cat src/mailcore/gen/SOURCE_HASH)"
+      - name: Rust tests
+        working-directory: mailcore
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          cargo test --locked

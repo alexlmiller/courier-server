@@ -1,0 +1,87 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "courier-local",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-12-01",
+	"compatibility_flags": ["global_fetch_strictly_public"],
+	"workers_dev": false,
+	"preview_urls": false,
+	"observability": {
+		"enabled": false
+	},
+	"triggers": {
+		"crons": ["*/5 * * * *"]
+	},
+	"durable_objects": {
+		"bindings": [
+			{
+				"name": "ACCOUNT",
+				"class_name": "AccountDO"
+			},
+			{
+				"name": "DIRECTORY",
+				"class_name": "DirectoryDO"
+			}
+		]
+	},
+	"migrations": [
+		{
+			"tag": "v1",
+			"new_sqlite_classes": ["AccountDO", "DirectoryDO"]
+		}
+	],
+	"r2_buckets": [
+		{
+			"binding": "BLOBS",
+			"bucket_name": "courier-local-blobs"
+		}
+	],
+	"queues": {
+		"producers": [
+			{
+				"binding": "INGEST_QUEUE",
+				"queue": "courier-local-ingest"
+			}
+		],
+		"consumers": [
+			{
+				"queue": "courier-local-ingest",
+				"max_batch_size": 1,
+				"max_concurrency": 1,
+				"max_retries": 10,
+				"dead_letter_queue": "courier-local-dlq"
+			}
+		]
+	},
+	"kv_namespaces": [
+		{
+			"binding": "OAUTH_KV"
+		}
+	],
+	"vars": {
+		"OPERATING_MODE": "household",
+		"INSTANCE_ID": "local",
+		"INSTALL_OWNER": "",
+		"PUBLIC_ORIGIN": "https://mail.example.org",
+		"CLIENT_ORIGIN": "",
+		"CLIENT_ACCESS_AUD": "",
+		"ACCESS_TEAM_DOMAIN": "",
+		"ACCESS_AUD": "",
+		"ACCESS_ROOT_AUD": "",
+		"ACCESS_MCP_AUD": "",
+		"CF_ACCOUNT_ID": "",
+		"CF_ACCESS_DEVICE_POLICY_ID": "",
+		"CF_ACCESS_AGENT_POLICY_ID": "",
+		"CF_ACCESS_MCP_APP_ID": "",
+		"PRIMARY_DOMAIN": "example.org",
+		"ACCOUNT_ID": "owner",
+		"ALLOWED_SENDERS": "owner@example.org",
+		"SEND_ENABLED": "false",
+		"SEMANTIC_AI_ENABLED": "false",
+		"MCP_THREAD_NOTES": "false",
+		"SHADOW_FORWARD_TO": "",
+		"ACCOUNT_OBJECT": "",
+		"APNS_BUNDLE_IDS": "",
+		"FEEDBACK_REPO": ""
+	}
+}

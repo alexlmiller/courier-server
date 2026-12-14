@@ -1,0 +1,25 @@
+[package]
+name = "mailcore"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+mail-parser = "=1.0.4"
+mail-builder = { version = "=2.0.1", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+chrono = { version = "0.4.45", default-features = false }
+calcard = { version = "=0.3.14", default-features = false, features = ["wasm"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = "debuginfo"
+panic = "abort"

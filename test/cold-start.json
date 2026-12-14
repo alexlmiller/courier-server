@@ -1,0 +1,627 @@
+[
+	{
+		"from": "desk@sparrow-funds.example",
+		"subject": "Unclaimed inheritance funds of $9,500,000",
+		"expected": "junk",
+		"body": "Advance fee required for release of an unknown relative’s estate.",
+		"headers": {
+			"Reply-To": "estate@different.test"
+		},
+		"id": "holdout-01"
+	},
+	{
+		"from": "updates@larkprint.test",
+		"subject": "Your prints are out for delivery",
+		"expected": "receipts",
+		"body": "Order LP-87264 should arrive between 11 am and 2 pm.",
+		"name": "Lark Print Studio",
+		"headers": {
+			"List-Unsubscribe": "<mailto:leave@larkprint.test>",
+			"List-Id": "Updates <updates.larkprint.test>"
+		},
+		"shipping": true,
+		"id": "holdout-02"
+	},
+	{
+		"from": "notify@low-tide.test",
+		"subject": "Your mailbox storage is full",
+		"expected": "junk",
+		"body": "Unexpected account closure notice.",
+		"name": "Microsoft 365",
+		"auth": "fail",
+		"id": "holdout-03"
+	},
+	{
+		"from": "updates@larkprint.test",
+		"subject": "Your sign-in code is 372816",
+		"expected": "important",
+		"body": "Use this one-time code within five minutes to sign in to Lark Print Studio.",
+		"name": "Lark Print Studio",
+		"headers": {
+			"List-Unsubscribe": "<mailto:leave@larkprint.test>",
+			"List-Id": "Updates <updates.larkprint.test>"
+		},
+		"id": "holdout-04"
+	},
+	{
+		"from": "alerts@parkingco.test",
+		"subject": "Payment declined for your parking session",
+		"expected": "important",
+		"body": "Update your payment method now to complete your parking session.",
+		"id": "holdout-05"
+	},
+	{
+		"from": "jess@laceproject.example",
+		"subject": "Re: Weekly newsletter",
+		"expected": "other",
+		"body": "I caught a spelling error in the second paragraph. I will fix it before publication.",
+		"headers": {
+			"In-Reply-To": "<copy@laceproject.example>"
+		},
+		"id": "holdout-06"
+	},
+	{
+		"from": "taylor@stillwater.example",
+		"subject": "Dinner on Saturday",
+		"expected": "other",
+		"body": "We can bring rice and a salad. I’ll see you there at six.",
+		"id": "holdout-07"
+	},
+	{
+		"from": "billing@grayfork.test",
+		"subject": "Action required: your payment failed",
+		"expected": "important",
+		"body": "Your renewal failed. Update your payment method before Friday to avoid interruption.",
+		"id": "holdout-08"
+	},
+	{
+		"from": "offers@glintmass.example",
+		"subject": "Lowest prices on prescription pills",
+		"expected": "junk",
+		"body": "Online pharmacy. No prescription needed for this limited-time offer.",
+		"auth": "none",
+		"id": "holdout-09"
+	},
+	{
+		"from": "editors@harbor-view.test",
+		"subject": "This week in science",
+		"expected": "other",
+		"body": "A weekly newsletter about ocean life. Our lead story follows the migration of crabs.",
+		"headers": {
+			"List-Unsubscribe": "<mailto:leave@harbor-view.test>",
+			"List-Id": "Updates <updates.harbor-view.test>"
+		},
+		"newsletter": true,
+		"id": "holdout-10"
+	},
+	{
+		"from": "updates@larkprint.test",
+		"subject": "Thank you for your order LP-87264",
+		"expected": "receipts",
+		"body": "Order confirmed. Five greeting cards, total $18.50. Your receipt is attached.",
+		"name": "Lark Print Studio",
+		"headers": {
+			"List-Unsubscribe": "<mailto:leave@larkprint.test>",
+			"List-Id": "Updates <updates.larkprint.test>"
+		},
+		"id": "holdout-11"
+	},
+	{
+		"from": "events@dockhall.example",
+		"subject": "Your tickets for Saturday are confirmed",
+		"expected": "receipts",
+		"body": "Booking confirmation B-781. Total paid $39.00 for two seats.",
+		"id": "holdout-12"
+	},
+	{
+		"from": "no-reply@bluebellgoods.test",
+		"subject": "Your order has shipped!",
+		"expected": "receipts",
+		"body": "Tracking number SXP239. Delivery expected on Wednesday.",
+		"shipping": true,
+		"id": "holdout-13"
+	},
+	{
+		"from": "funding@daybreak-mail.test",
+		"subject": "Pre-approved personal loan. Bad credit OK!",
+		"expected": "junk",
+		"body": "Guaranteed approval with no credit check. Processing fee applies.",
+		"id": "holdout-14"
+	},
+	{
+		"from": "dispatch@wingtrail.test",
+		"subject": "Your flight has been cancelled",
+		"expected": "important",
+		"body": "We cancelled WT501 to Norford. Action required: choose another flight or request a refund.",
+		"id": "holdout-15"
+	},
+	{
+		"from": "val@marigold.test",
+		"subject": "The package was delivered",
+		"expected": "other",
+		"body": "I brought it over from the porch and left it in your kitchen.",
+		"name": "Val",
+		"id": "holdout-16"
+	},
+	{
+		"from": "consulting@mapandcloud.example",
+		"subject": "Bulk email lists for sale",
+		"expected": "junk",
+		"body": "10 million contacts for lead generation, instant download.",
+		"auth": "none",
+		"id": "holdout-17"
+	},
+	{
+		"from": "announcements@paperkite.test",
+		"subject": "Introducing Paperkite Plus",
+		"expected": "marketing",
+		"body": "Upgrade today and get your first month free.",
+		"headers": {
+			"List-Unsubscribe": "<mailto:leave@paperkite.test>",
+			"List-Id": "Updates <updates.paperkite.test>"
+		},
+		"id": "holdout-18"
+	},
+	{
+		"from": "devon@artsworkshop.test",
+		"subject": "Free shipping on those prints",
+		"expected": "other",
+		"body": "I asked the printer about the estimate. They said shipping is included.",
+		"name": "Devon King",
+		"id": "holdout-19"
+	},
+	{
+		"from": "alerts@plainsbank.example",
+		"subject": "Suspicious activity detected on your card",
+		"expected": "important",
+		"body": "Please review an unfamiliar transaction now. Your debit card is temporarily locked.",
+		"id": "holdout-20"
+	},
+	{
+		"from": "clearance@didactic-example-71487.click",
+		"subject": "Claim your free prize today!",
+		"expected": "junk",
+		"body": "Exclusive prize for the first 100 winners.",
+		"auth": "none",
+		"id": "holdout-21"
+	},
+	{
+		"from": "hello@sevenwillows.example",
+		"subject": "Confirm your email address",
+		"expected": "important",
+		"body": "Your verification code is 771031. It expires in 10 minutes.",
+		"name": "Seven Willows",
+		"id": "holdout-22"
+	},
+	{
+		"from": "access@opalpass.example",
+		"subject": "634 827 is your verification code",
+		"expected": "important",
+		"body": "Your verification code is 634827. The code expires in 15 minutes.",
+		"id": "holdout-23"
+	},
+	{
+		"from": "calendar@clubsquare.test",
+		"subject": "Invitation: trail planning on Thursday",
+		"expected": "other",
+		"body": "Hike planning at Community Hall, Thursday from 6 to 7 pm.",
+		"headers": {
+			"Auto-Submitted": "auto-generated"
+		},
+		"id": "holdout-24"
+	},
+	{
+		"from": "offers@luckypapermill.example",
+		"subject": "Congratulations! You won the national lottery",
+		"expected": "junk",
+		"body": "Million dollar jackpot prize announcement for a lottery you never entered.",
+		"auth": "none",
+		"id": "holdout-25"
+	},
+	{
+		"from": "reservations@stonequay.example",
+		"subject": "Hotel reservation confirmed",
+		"expected": "receipts",
+		"body": "Reservation number HJ5201. Arrival on April 22, departure on April 24. Total paid $319.",
+		"id": "holdout-26"
+	},
+	{
+		"from": "editor@postbeam.test",
+		"subject": "Sunday reading: who pays for free shipping?",
+		"expected": "other",
+		"body": "In this edition, we examine the economics of online stores. Read the full essay.",
+		"headers": {
+			"List-Unsubscribe": "<mailto:leave@postbeam.test>",
+			"List-Id": "Updates <updates.postbeam.test>"
+		},
+		"newsletter": true,
+		"id": "holdout-27"
+	},
+	{
+		"from": "orders@rosekiln.test",
+		"subject": "Order confirmation #88107",
+		"expected": "receipts",
+		"body": "One glazed bowl. Free shipping applied. Total paid $42.00.",
+		"id": "holdout-28"
+	},
+	{
+		"from": "hello@sevenwillows.example",
+		"subject": "We received your return for order 20845",
+		"expected": "receipts",
+		"body": "Your refund of $34.90 has been issued to the original payment method.",
+		"name": "Seven Willows",
+		"id": "holdout-29"
+	},
+	{
+		"from": "nina@hillroad.example",
+		"subject": "Grandma’s estate paperwork",
+		"expected": "other",
+		"body": "I found the old insurance letters and I’m mailing them to you tomorrow.",
+		"auth": "none",
+		"id": "holdout-30"
+	},
+	{
+		"from": "receipts@junipertrail.test",
+		"subject": "Your receipt for purchase #3117",
+		"expected": "receipts",
+		"body": "You saved $10.00 with your promo code. Total paid $61.20.",
+		"headers": {
+			"List-Unsubscribe": "<mailto:leave@junipertrail.test>",
+			"List-Id": "Updates <updates.junipertrail.test>"
+		},
+		"id": "holdout-31"
+	},
+	{
+		"from": "payroll@notice-coop.test",
+		"subject": "Charge on your account requires immediate attention",
+		"expected": "junk",
+		"body": "Alleged unauthorized charge with a made-up reference number.",
+		"name": "Apple Support",
+		"auth": "fail",
+		"id": "holdout-32"
+	},
+	{
+		"from": "shipment@weightless.test",
+		"subject": "Shipment in transit",
+		"expected": "receipts",
+		"body": "Tracking update for order WL-822. Your package is at the regional facility.",
+		"shipping": true,
+		"id": "holdout-33"
+	},
+	{
+		"from": "updates@rockline.example",
+		"subject": "Flash sale! All day passes just $25",
+		"expected": "marketing",
+		"body": "Limited time only. Buy your passes now.",
+		"headers": {
+			"List-Unsubscribe": "<mailto:leave@rockline.example>",
+			"List-Id": "Updates <updates.rockline.example>"
+		},
+		"id": "holdout-34"
+	},
+	{
+		"from": "offers@riversedge.example",
+		"subject": "Your coupon expires tonight",
+		"expected": "marketing",
+		"body": "Save $10 on a purchase of $60 or more. Shop now.",
+		"headers": {
+			"List-Unsubscribe": "<mailto:remove@riversedge.example>"
+		},
+		"id": "holdout-35"
+	},
+	{
+		"from": "team@weaveroom.example",
+		"subject": "The linen collection has landed",
+		"expected": "marketing",
+		"body": "Discover our latest colors and shop the new collection.",
+		"headers": {
+			"List-Unsubscribe": "<mailto:leave@weaveroom.example>",
+			"List-Id": "Updates <updates.weaveroom.example>"
+		},
+		"id": "holdout-36"
+	},
+	{
+		"from": "team@regency-exhibit.test",
+		"subject": "Exclusive casino bonus — no deposit required",
+		"expected": "junk",
+		"body": "Double winnings on every spin and free chips.",
+		"id": "holdout-37"
+	},
+	{
+		"from": "orders@timbercrate.example",
+		"subject": "Order 453: ready for pickup",
+		"expected": "receipts",
+		"body": "Your order is ready for collection at our Central Store. Pickup window ends in seven days.",
+		"id": "holdout-38"
+	},
+	{
+		"from": "news@junipertrail.test",
+		"subject": "20% off just for you",
+		"expected": "marketing",
+		"body": "Our spring sale starts now. Use promo code TRAIL20 at checkout.",
+		"headers": {
+			"List-Unsubscribe": "<mailto:leave@junipertrail.test>",
+			"List-Id": "Updates <updates.junipertrail.test>"
+		},
+		"id": "holdout-39"
+	},
+	{
+		"from": "reply@wealthfund-club.example",
+		"subject": "Guaranteed 300% returns in seven days",
+		"expected": "junk",
+		"body": "Risk-free cryptocurrency investment with instant payouts.",
+		"id": "holdout-40"
+	},
+	{
+		"from": "updates@larkprint.test",
+		"subject": "In the studio, issue 28: linocuts",
+		"expected": "other",
+		"body": "This week we talk to two printmakers about what happens to the plates after printing. Read the full interview.",
+		"name": "Lark Print Studio",
+		"headers": {
+			"List-Unsubscribe": "<mailto:leave@larkprint.test>",
+			"List-Id": "Updates <updates.larkprint.test>"
+		},
+		"newsletter": true,
+		"id": "holdout-41"
+	},
+	{
+		"from": "riley@spruce.test",
+		"subject": "Re: Payment failed",
+		"expected": "other",
+		"body": "The rehearsal went great. The prop card reader is working again.",
+		"headers": {
+			"In-Reply-To": "<note18@spruce.test>"
+		},
+		"id": "holdout-42"
+	},
+	{
+		"from": "locker@swiftbox-47691-example.top",
+		"subject": "Package on hold: pay a redelivery fee",
+		"expected": "junk",
+		"body": "A parcel fee notice for an unspecified shipment.",
+		"name": "USPS",
+		"auth": "none",
+		"id": "holdout-43"
+	},
+	{
+		"from": "receipts@bendtaxi.example",
+		"subject": "Your trip receipt for Monday evening",
+		"expected": "receipts",
+		"body": "Fare $18.75, tip $3.00. Paid by card ending in 2345.",
+		"id": "holdout-44"
+	},
+	{
+		"from": "info@tidewater-association.test",
+		"subject": "Neighborhood cleanup details",
+		"expected": "other",
+		"body": "We have bags and gloves for the volunteers. The meeting point is the west gate.",
+		"auth": "none",
+		"id": "holdout-45"
+	},
+	{
+		"from": "notice@gardenclub.test",
+		"subject": "Friday seed exchange",
+		"expected": "other",
+		"body": "Meet next to the greenhouse at four. Please bring extra envelopes.",
+		"headers": {
+			"List-Id": "Garden Club <garden.gardenclub.test>"
+		},
+		"id": "holdout-46"
+	},
+	{
+		"from": "deals@plainwell.example",
+		"subject": "Save up to 40% on your next trip",
+		"expected": "marketing",
+		"body": "Book now and save on selected hotels before midnight.",
+		"headers": {
+			"Precedence": "bulk"
+		},
+		"id": "holdout-47"
+	},
+	{
+		"from": "morgan@stonefruit.test",
+		"subject": "Fotos del sábado",
+		"expected": "other",
+		"body": "Te mando las fotos de la caminata. Gracias por organizarla.",
+		"id": "holdout-48"
+	},
+	{
+		"from": "notice@spring-desk.example",
+		"subject": "Account suspended: verification required",
+		"expected": "junk",
+		"body": "Suspicious account suspension notice.",
+		"name": "PayPal",
+		"auth": "fail",
+		"id": "holdout-49"
+	},
+	{
+		"from": "updates@larkprint.test",
+		"subject": "Free shipping on all stationery this weekend",
+		"expected": "marketing",
+		"body": "Shop our holiday collection. No code needed. Offer ends Sunday.",
+		"name": "Lark Print Studio",
+		"headers": {
+			"List-Unsubscribe": "<mailto:leave@larkprint.test>",
+			"List-Id": "Updates <updates.larkprint.test>"
+		},
+		"id": "holdout-50"
+	},
+	{
+		"from": "hello@sevenwillows.example",
+		"subject": "Looking for something? Your cart is waiting",
+		"expected": "marketing",
+		"body": "Come back to your cart for an extra 10% off your next purchase.",
+		"name": "Seven Willows",
+		"id": "holdout-51"
+	},
+	{
+		"from": "security@riverstation.example",
+		"subject": "Your one-time password: 550817",
+		"expected": "important",
+		"body": "Do not share this code. It expires in 3 minutes.",
+		"id": "holdout-52"
+	},
+	{
+		"from": "claim@herontravel.example",
+		"subject": "You have been selected for a free cruise",
+		"expected": "junk",
+		"body": "An unsolicited travel prize with a mandatory advance payment.",
+		"auth": "fail",
+		"id": "holdout-53"
+	},
+	{
+		"from": "updates@citycurrent.example",
+		"subject": "Morning digest: school budget approved",
+		"expected": "other",
+		"body": "Top stories from our newsroom today. The board approved the new budget.",
+		"headers": {
+			"List-Unsubscribe": "<mailto:stop@citycurrent.example>"
+		},
+		"newsletter": true,
+		"id": "holdout-54"
+	},
+	{
+		"from": "billing@paperkite.test",
+		"subject": "Your subscription renewed",
+		"expected": "receipts",
+		"body": "Here is your receipt for $4.50. Thank you for your payment.",
+		"id": "holdout-55"
+	},
+	{
+		"from": "weekly@benchpress.example",
+		"subject": "The Tuesday Briefing | Issue #147",
+		"expected": "other",
+		"body": "In this issue: the new bus line, park planning and an interview with a ceramicist.",
+		"headers": {
+			"List-Unsubscribe": "<mailto:leave@benchpress.example>",
+			"List-Id": "Updates <updates.benchpress.example>"
+		},
+		"newsletter": true,
+		"id": "holdout-56"
+	},
+	{
+		"from": "letters@dogear.example",
+		"subject": "Issue 84 — Books we loved this week",
+		"expected": "other",
+		"body": "In this newsletter our reviewers discuss three novels and one memoir.",
+		"headers": {
+			"List-Unsubscribe": "<mailto:leave@dogear.example>",
+			"List-Id": "Updates <updates.dogear.example>"
+		},
+		"newsletter": true,
+		"id": "holdout-57"
+	},
+	{
+		"from": "billing@fieldstone.test",
+		"subject": "Final notice: invoice overdue",
+		"expected": "important",
+		"body": "Payment is past due. Please pay today to prevent suspension of your service.",
+		"id": "holdout-58"
+	},
+	{
+		"from": "no-reply@bricknote.example",
+		"subject": "Password reset code",
+		"expected": "important",
+		"body": "Here is your password reset code: 342951. Valid for 10 minutes.",
+		"id": "holdout-59"
+	},
+	{
+		"from": "promos@frostparlor.test",
+		"subject": "You are our lucky winner! Claim your cash prize",
+		"expected": "junk",
+		"body": "An unexpected drawing winner, $50,000 in cash.",
+		"headers": {
+			"List-Unsubscribe": "<mailto:leave@frostparlor.test>",
+			"List-Id": "Updates <updates.frostparlor.test>"
+		},
+		"id": "holdout-60"
+	},
+	{
+		"from": "news@wayfinder.example",
+		"subject": "Field Notes #42 — the night sky",
+		"expected": "other",
+		"body": "The monthly dispatch from our volunteer astronomers. This month we explore the winter constellations.",
+		"headers": {
+			"List-Unsubscribe": "<mailto:leave@wayfinder.example>",
+			"List-Id": "Updates <updates.wayfinder.example>"
+		},
+		"newsletter": true,
+		"id": "holdout-61"
+	},
+	{
+		"from": "library@cloudfield.example",
+		"subject": "Library card updated",
+		"expected": "other",
+		"body": "Your new library card is now active. No action is required.",
+		"id": "holdout-62"
+	},
+	{
+		"from": "sales@branchshop.example",
+		"subject": "Payment received for invoice #912",
+		"expected": "receipts",
+		"body": "Your balance is $0.00. Download your receipt from your account.",
+		"id": "holdout-63"
+	},
+	{
+		"from": "store@littleatlas.test",
+		"subject": "A thank-you gift for members",
+		"expected": "marketing",
+		"body": "Use discount code MEMBER15 to save 15% off your next order.",
+		"headers": {
+			"List-Unsubscribe": "<mailto:unsubscribe@littleatlas.test>"
+		},
+		"id": "holdout-64"
+	},
+	{
+		"from": "lynn@broughton.example",
+		"subject": "Congratulations, you won!",
+		"expected": "other",
+		"body": "Your photo won the employee calendar contest. We put a copy on your desk.",
+		"id": "holdout-65"
+	},
+	{
+		"from": "shelby@sevenwillows.example",
+		"subject": "Re: We received your return for order 20845",
+		"expected": "other",
+		"body": "I found the blue jacket at the back of the car. I can drop it off next week.",
+		"headers": {
+			"In-Reply-To": "<returns-81@sevenwillows.example>"
+		},
+		"id": "holdout-66"
+	},
+	{
+		"from": "hello@seasonal-shelf.test",
+		"subject": "Back in stock: the stoneware bowl",
+		"expected": "marketing",
+		"body": "Order now while supplies last. Free delivery on orders over $75.",
+		"headers": {
+			"List-Unsubscribe": "<mailto:leave@seasonal-shelf.test>",
+			"List-Id": "Updates <updates.seasonal-shelf.test>"
+		},
+		"id": "holdout-67"
+	},
+	{
+		"from": "news@twigcart.test",
+		"subject": "Buy one, get one free",
+		"expected": "marketing",
+		"body": "Mix and match any two bouquets this weekend.",
+		"id": "holdout-68"
+	},
+	{
+		"from": "hello@laneviews.test",
+		"subject": "Guaranteed rankings: buy backlinks today",
+		"expected": "junk",
+		"body": "Cheap backlinks and guest post packages available in bulk.",
+		"auth": "none",
+		"id": "holdout-69"
+	},
+	{
+		"from": "tracking@spireparcel.example",
+		"subject": "Package delivered",
+		"expected": "receipts",
+		"body": "Your parcel was delivered to the front door at 8:16 am.",
+		"shipping": true,
+		"id": "holdout-70"
+	}
+]

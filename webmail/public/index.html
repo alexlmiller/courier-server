@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en" data-theme="vellum">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Courier</title>
+<link rel="icon" href="/webmail/icon.svg">
+<link rel="stylesheet" href="/webmail/app.css">
+<link rel="stylesheet" href="/webmail/compose.css">
+<link rel="stylesheet" href="/webmail/panel.css">
+<link rel="stylesheet" href="/webmail/theme.css">
+<script type="module" src="/webmail/app.js"></script>
+</head>
+<body>
+<main id="app"></main>
+<dialog id="login" aria-labelledby="welcome">
+<img src="/webmail/icon.svg" width="74" height="74" alt="">
+<h1 id="welcome">Courier</h1>
+<p id="status" role="status">Sign in to read your mail in this tab.</p>
+<button type="button" id="signin" class="primary">Sign in with a passkey</button>
+<p><a href="/admin/#access/sign-ins" target="_blank" rel="noopener">Add a passkey</a></p>
+<fieldset class="themes" aria-label="Theme">
+<button type="button" data-choice="vellum" aria-pressed="true">Vellum</button>
+<button type="button" data-choice="clean" aria-pressed="false">Clean</button>
+</fieldset>
+<noscript>Enable JavaScript to use webmail.</noscript>
+</dialog>
+<dialog id="palette" aria-label="Commands"></dialog>
+<div id="toast" role="status" hidden></div>
+</body>
+</html>
