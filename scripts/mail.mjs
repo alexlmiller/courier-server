@@ -27,7 +27,7 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const home = join(root, ".courier");
 const read = (file) => JSON.parse(readFileSync(file, "utf8"));
 const help =
-	"pnpm mail doctor|plan --account ID --domain example.org --address owner@example.org --owner recovery@example.net [--member email] [--host hostname] [--instance slug] [--mcp] [--devices] [--app-id org.example.courier] [--send] [--route] [--client-host hostname (--gateway-check ID | --public-client)]\npnpm mail keys --keys /external/path.json\npnpm mail apply|resume PLAN --approve PLAN --keys /external/path.json [--publish client-hostname] [--cutover mailbox]\npnpm mail verify PLAN\nAdd --json for structured output and --cf to use cf and Wrangler logins. See docs/install.md.";
+	"pnpm mail doctor|plan --account ID --domain example.org --address owner@example.org --owner recovery@example.net [--member email] [--host hostname] [--instance slug] [--mcp] [--devices] [--app-id org.example.courier] [--send] [--route] [--client-host hostname (--gateway-check ID | --public-client)]\npnpm mail keys --keys /external/path.json\npnpm mail apply|resume PLAN --approve PLAN --keys /external/path.json [--publish client-hostname] [--cutover mailbox]\npnpm mail verify PLAN\npnpm mail verify-directory directory/INSTANCE/VERSION.json --snapshot FILE --keys /external/path.json [--output /external/metadata.json]\nAdd --json for structured output and --cf to use cf and Wrangler logins. See docs/install.md.";
 const string = { type: "string" },
 	flag = { type: "boolean" };
 const flags = {
@@ -75,17 +75,18 @@ function release() {
 	};
 }
 
-function privateFile(path, create = false) {
-	check(
-		path && isAbsolute(path),
-		"Use --keys /absolute/path/to/recovery.json outside the checkout.",
-	);
+function externalPath(path) {
+	check(path && isAbsolute(path), "Use an absolute path outside the checkout for recovery files.");
 	const parent = realpathSync(dirname(path));
 	const pathName = resolve(parent, relative(dirname(path), path));
 	check(
 		!pathName.startsWith(`${root}/`) && pathName !== root,
 		"Store recovery material outside the repository.",
 	);
+	return pathName;
+}
+function privateFile(path, create = false) {
+	const pathName = externalPath(path);
 	if (create) {
 		const key = () => randomBytes(32).toString("base64");
 		writeFileSync(pathName, JSON.stringify({ INSTALL_KEY: key(), BACKUP_HMAC_KEY: key() }), {
@@ -159,11 +160,46 @@ function upload(config, keys, plan) {
 
 async function main() {
 	const { values, positionals } = parseArgs({
-		options: { ...flags, ...execution, json: flag, cf: flag, help: flag },
+		options: {
+			...flags,
+			...execution,
+			snapshot: string,
+			output: string,
+			json: flag,
+			cf: flag,
+			help: flag,
+		},
 		allowPositionals: true,
 	});
 	const [command, id] = positionals;
 	if (!command || values.help) return { status: "help", next: help };
+	if (command === "verify-directory") {
+		check(
+			positionals.length === 2 &&
+				values.snapshot &&
+				Object.keys(values).every((k) => ["keys", "snapshot", "output", "json"].includes(k)),
+			"See pnpm mail --help for verify-directory.",
+		);
+		const keys = read(privateFile(values.keys));
+		const snapshot = readFileSync(values.snapshot, "utf8");
+		const output = values.output === undefined ? undefined : externalPath(values.output);
+		const { verifyDirectory } = await import("./installer/directory.mjs");
+		let result;
+		try {
+			result = await verifyDirectory(id, snapshot, keys.INSTALL_KEY);
+		} catch {
+			throw new InstallError(
+				"Directory verification failed. Check the reference, recovery key, snapshot and release.",
+			);
+		}
+		if (output) writeFileSync(output, JSON.stringify(result.metadata), { flag: "wx", mode: 0o600 });
+		return {
+			status: "verified",
+			...result.counts,
+			exported: !!output,
+			next: "Check mailbox objects and Access separately. Reissue device and agent access and app passwords.",
+		};
+	}
 	const setup = command === "plan" || command === "doctor";
 	check(
 		setup || ["keys", "apply", "resume", "verify"].includes(command),

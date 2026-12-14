@@ -51,3 +51,25 @@ The installer records the mailbox schema version. Upgrades refuse a known downgr
 Rollbacks require both versions and reject an older target. For an installation
 without recorded versions, compare its source and migrations before a forward upgrade.
 The Worker refuses to open a mailbox with a newer schema.
+
+## Verify a directory backup
+
+Use Node 24 offline. Download the encrypted R2 object recorded during
+[recovery](run.md#recovery). Keep its exact object key as the first argument.
+
+```sh
+pnpm mail verify-directory "directory/$INSTANCE_ID/$VERSION.json" \
+  --snapshot "$SNAPSHOT_FILE" --keys "$RECOVERY_FILE" --json
+```
+
+This checks the installation key, version, owner, account and writer IDs,
+addresses, memberships and sealed credentials. It prints counts. Add
+`--output /private/path/metadata.json` to create a new owner-only file outside
+the checkout for a manual rebuild. It contains private account data. Integration
+secrets stay encrypted. Keep the original keys.
+
+This command cannot verify live mailbox objects or restore a lost directory.
+Compare each writer with its checkpoint and Access login before enabling traffic.
+Review changes since the snapshot. Reissue app passwords, re-enroll devices
+and agents and reapprove delegated permissions. Snapshots omit those grants
+and pending changes. Verify Access policies separately.
