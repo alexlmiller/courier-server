@@ -120,8 +120,15 @@ is local. Also check a suspended phone, alerts off and revoked access.
 Use a separate Worker from `wrangler.publisher.jsonc` with its own production APNs
 credentials, a custom HTTPS route and `PUSH_RELAY_KEYS` containing comma-separated
 lowercase SHA-256 hex digests of installation tokens. Remove a digest to revoke a tenant.
-The relay accepts production pushes to `net.alexmiller.courier`. Configure abuse limits
-and provision each household privately before advertising service.
+The relay accepts production pushes to `net.alexmiller.courier`. Give each installation its own token.
+The [rate limit](../wrangler.publisher.jsonc) applies per installation and
+[Cloudflare location](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/).
+Use a unique namespace ID within your account. Keep request logging off.
+Cloudflare behavior checked 2026-12-13.
+
+To check setup without sending, POST `{}` to `/v1/alerts`. Expect `403` without
+credentials and `400` with the installation’s bearer token. Verify delivery on a
+registered device separately.
 
 </details>
 

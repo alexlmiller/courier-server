@@ -57,6 +57,44 @@ describe("encrypted notifications", () => {
 		expect(JSON.parse(new TextDecoder().decode(plain))).toEqual(msg);
 	});
 
+	it("limits authorized installations independently before delivery and fails closed", async () => {
+		const tokens = ["first", "second"];
+		const keys = await Promise.all(
+			tokens.map(async (token) => {
+				const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", text.encode(token)));
+				return Array.from(bytes, (n) => n.toString(16).padStart(2, "0")).join("");
+			}),
+		);
+		const seen: string[] = [];
+		const env = {
+			PUSH_RELAY_KEYS: keys.join(","),
+			APNS_KEY: "fixture",
+			APNS_KEY_ID: "fixture",
+			APNS_TEAM_ID: "fixture",
+			ALERT_LIMIT: {
+				limit: async ({ key }: RateLimitOptions) => {
+					seen.push(key);
+					return { success: key !== keys[0] };
+				},
+			},
+		};
+		const req = (token: string) =>
+			new Request(relay.url, {
+				method: "POST",
+				headers: { Authorization: "Bearer " + token },
+				body: "{}",
+			});
+		expect((await publish(req("unknown"), env)).status).toBe(403);
+		expect(seen).toEqual([]);
+		expect((await publish(req("first"), env)).status).toBe(429);
+		expect((await publish(req("second"), env)).status).toBe(400);
+		expect(seen).toEqual(keys);
+		env.ALERT_LIMIT.limit = async () => {
+			throw new Error("offline");
+		};
+		expect((await publish(req("second"), env)).status).toBe(503);
+	});
+
 	it("sends only an opaque envelope and enforces publisher credentials, topic and environment", async () => {
 		const { publicKey } = await pair();
 		const target = {
@@ -71,6 +109,7 @@ describe("encrypted notifications", () => {
 			PUSH_RELAY_KEYS: Array.from(new Uint8Array(digest), (n) =>
 				n.toString(16).padStart(2, "0"),
 			).join(""),
+			ALERT_LIMIT: { limit: async () => ({ success: true }) },
 			APNS_KEY: "fixture",
 			APNS_KEY_ID: "fixture",
 			APNS_TEAM_ID: "fixture",

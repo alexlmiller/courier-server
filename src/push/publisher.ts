@@ -18,12 +18,14 @@ const requestBody = z.strictObject({
 	passive: z.boolean(),
 });
 
-type Publisher = Pick<Env, "APNS_KEY" | "APNS_KEY_ID" | "APNS_TEAM_ID" | "PUSH_RELAY_KEYS">;
+type Publisher = Pick<Env, "APNS_KEY" | "APNS_KEY_ID" | "APNS_TEAM_ID" | "PUSH_RELAY_KEYS"> & {
+	ALERT_LIMIT: RateLimit;
+};
 const reply = (status: number) => new Response(null, { status });
 
-async function authorized(req: Request, env: Publisher) {
+async function installation(req: Request, env: Publisher) {
 	const authorization = req.headers.get("authorization");
-	if (!authorization?.startsWith("Bearer ") || !env.PUSH_RELAY_KEYS) return false;
+	if (!authorization?.startsWith("Bearer ") || !env.PUSH_RELAY_KEYS) return;
 	const digest = await crypto.subtle.digest(
 		"SHA-256",
 		new TextEncoder().encode(authorization.slice(7)),
@@ -31,7 +33,7 @@ async function authorized(req: Request, env: Publisher) {
 	const value = new TextEncoder().encode(
 		Array.from(new Uint8Array(digest), (n) => n.toString(16).padStart(2, "0")).join(""),
 	);
-	return env.PUSH_RELAY_KEYS.split(",").some(
+	return env.PUSH_RELAY_KEYS.split(",").find(
 		(key) =>
 			/^[0-9a-f]{64}$/.test(key) &&
 			crypto.subtle.timingSafeEqual(value, new TextEncoder().encode(key)),
@@ -40,7 +42,14 @@ async function authorized(req: Request, env: Publisher) {
 
 export async function publish(req: Request, env: Publisher, send = sendApns) {
 	if (req.method !== "POST" || new URL(req.url).pathname !== "/v1/alerts") return reply(404);
-	if (!(await authorized(req, env))) return reply(403);
+	const key = await installation(req, env);
+	if (!key) return reply(403);
+	// Throttle each verified installation separately. Never use the bearer token as a counter key.
+	try {
+		if (!(await env.ALERT_LIMIT.limit({ key })).success) return reply(429);
+	} catch {
+		return reply(503);
+	}
 	if (!env.APNS_KEY || !env.APNS_KEY_ID || !env.APNS_TEAM_ID) return reply(503);
 	const raw = await readCapped(req, 5000);
 	if (!raw) return reply(413);
