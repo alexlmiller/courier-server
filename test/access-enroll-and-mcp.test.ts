@@ -158,9 +158,9 @@ describe("Cloudflare Access service-token provisioning, rotation, and cleanup", 
 			"new-cid-2.access",
 			"Alex's iPhone",
 		);
-		expect(prev2).toBe("tok-new-1");
+		expect(prev2).toEqual({ tokenId: "tok-new-1", accessClientId: "new-cid.access" });
 		const taken = await stub.takeDeviceAccessToken("oauth-client-1");
-		expect(taken).toBe("tok-new-2");
+		expect(taken).toEqual({ tokenId: "tok-new-2", accessClientId: "new-cid-2.access" });
 		expect(await stub.takeDeviceAccessToken("oauth-client-1")).toBeNull();
 
 		await revokeDeviceServiceToken(provEnv, "tok-new-1", mockFetch);

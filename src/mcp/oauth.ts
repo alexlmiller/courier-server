@@ -439,7 +439,7 @@ authorizeRoutes.post("/enroll", async (c) => {
 			pending.device,
 		);
 		if (household(c.env)) await directory(c.env).associate(minted.clientId, c.env.ACCOUNT_ID);
-		if (prevTokenId) await revokeDeviceServiceToken(c.env, prevTokenId);
+		if (prevTokenId) await retireDevice(c.env, prevTokenId);
 		accessClientId = minted.clientId;
 		accessClientSecret = minted.clientSecret;
 	}
@@ -616,11 +616,17 @@ authorizeRoutes.post("/grants/access-token", async (c) => {
 		actor.clientName || actor.clientId,
 	);
 	if (household(c.env)) await directory(c.env).associate(minted.clientId, c.env.ACCOUNT_ID);
-	if (prevTokenId) await revokeDeviceServiceToken(c.env, prevTokenId);
+	if (prevTokenId) await retireDevice(c.env, prevTokenId);
 	return c.json({ clientId: minted.clientId, clientSecret: minted.clientSecret }, 200, {
 		"cache-control": "no-store",
 	});
 });
+
+// Revoke the local mapping before the best-effort provider cleanup.
+async function retireDevice(env: Env, previous: { tokenId: string; accessClientId: string }) {
+	if (household(env)) await directory(env).forgetDevice(previous.accessClientId, env.ACCOUNT_ID);
+	await revokeDeviceServiceToken(env, previous.tokenId);
+}
 
 /** Every grant of the account, across all pages. */
 async function allGrants(env: Bindings): Promise<GrantSummary[]> {
@@ -677,7 +683,7 @@ export async function revokeGrant(env: Bindings, grantId: string): Promise<boole
 	);
 	if (!otherGrantForClient) {
 		const tokenId = await accountStub(env).takeDeviceAccessToken(target.clientId);
-		if (tokenId) await revokeDeviceServiceToken(env, tokenId);
+		if (tokenId) await retireDevice(env, tokenId);
 	}
 	return true;
 }

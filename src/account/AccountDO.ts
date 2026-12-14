@@ -2159,10 +2159,10 @@ export class AccountDO extends DurableObject<Env> {
 		tokenId: string,
 		accessClientId: string,
 		deviceName: string,
-	): Promise<string | null> {
+	): Promise<{ tokenId: string; accessClientId: string } | null> {
 		this.requireLive();
-		const prev = this.store.one<{ token_id: string }>(
-			"SELECT token_id FROM device_access_token WHERE client_id = ?",
+		const prev = this.store.one<{ token_id: string; access_client_id: string }>(
+			"SELECT token_id, access_client_id FROM device_access_token WHERE client_id = ?",
 			clientId,
 		);
 		this.store.run(
@@ -2179,7 +2179,9 @@ export class AccountDO extends DurableObject<Env> {
 			deviceName,
 			Date.now(),
 		);
-		return prev && prev.token_id !== tokenId ? prev.token_id : null;
+		return prev && prev.token_id !== tokenId
+			? { tokenId: prev.token_id, accessClientId: prev.access_client_id }
+			: null;
 	}
 
 	/** Records a new agent key (docs/run.md). Returns its id. */
@@ -2291,15 +2293,17 @@ export class AccountDO extends DurableObject<Env> {
 	}
 
 	/** Removes and returns the Cloudflare Access `token_id` linked to `clientId`, if any. */
-	async takeDeviceAccessToken(clientId: string): Promise<string | null> {
+	async takeDeviceAccessToken(
+		clientId: string,
+	): Promise<{ tokenId: string; accessClientId: string } | null> {
 		this.requireLive();
-		const row = this.store.one<{ token_id: string }>(
-			"SELECT token_id FROM device_access_token WHERE client_id = ?",
+		const row = this.store.one<{ token_id: string; access_client_id: string }>(
+			"SELECT token_id, access_client_id FROM device_access_token WHERE client_id = ?",
 			clientId,
 		);
 		if (!row) return null;
 		this.store.run("DELETE FROM device_access_token WHERE client_id = ?", clientId);
-		return row.token_id;
+		return { tokenId: row.token_id, accessClientId: row.access_client_id };
 	}
 
 	/**
