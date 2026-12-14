@@ -468,6 +468,13 @@ export class AccountDO extends DurableObject<Env> {
 		}
 		return runtime.active;
 	}
+	// A suspended account cannot use configureMailbox. Refresh any already
+	// configured writer immediately to close its open sessions.
+	async suspensionChanged() {
+		if (!household(this.base)) throw new Error("Households disabled");
+		const id = this.ctx.storage.kv.get<string>("account");
+		if (id) await this.refreshMailbox(id);
+	}
 	async configureMailbox(id: string, name: string) {
 		if (!household(this.base)) throw new Error("Households disabled");
 		if (

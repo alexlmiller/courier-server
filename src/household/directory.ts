@@ -562,7 +562,11 @@ export class DirectoryDO extends DurableObject<Env> {
 			...s.audit,
 		].slice(0, 100);
 		this.put("directory", s);
-		return { version: s.version, password, change: c };
+		const suspended =
+			op.op === "suspend" && op.suspended
+				? { id: op.account, object: box(s, op.account).object }
+				: undefined;
+		return { version: s.version, password, change: c, suspended };
 	}
 	async transition() {
 		return this.load<Change & { abortBy?: string }>("switch") ?? null;

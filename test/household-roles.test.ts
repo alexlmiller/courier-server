@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { env, reset } from "cloudflare:test";
+import { createExecutionContext, env, reset, waitOnExecutionContext } from "cloudflare:test";
 import { beforeEach, expect, it } from "vitest";
+import { accountStub } from "../src/account/stub";
 import { type Action, actionScope, directory } from "../src/household/model";
+import { mailbox } from "../src/household/runtime";
+import worker from "../src/index";
+import { CAP_APNS, CAP_CORE } from "../src/jmap/protocol";
+import { officialTopic } from "../src/push/envelope";
+import { accessHeaders, authenticator, ORIGIN } from "./helpers";
+import { listen } from "./household-socket";
 
 async function signIn(login = "sam") {
 	const session = await directory(env).human(`${login}@example.org`, `${login}-login`);
@@ -189,4 +196,58 @@ it("revokes only the requested device and keeps the suspension cutoff on reactiv
 	await apply({ ...suspend, suspended: false });
 	expect((await signIn("lee")).revokedBefore).toBe(cutoff);
 	expect((await d.runtime("lee")).revokedBefore).toBe(cutoff);
+});
+
+it("closes active sockets on suspension and keeps device registrations out after resume", async () => {
+	const owner = accountStub(await mailbox(env, "sam"));
+	const key = await authenticator();
+	const { challenge } = await owner.passkeyChallenge("register");
+	await owner.passkeyRegister(await key.register(challenge));
+	const d = directory(env);
+	await d.associate("phone", "lee");
+	const { ws, account, grantId } = await listen("lee");
+	const actor = { kind: "device", grantId, clientId: "lee", clientName: "Courier" } as const;
+	async function push(method: string, args: Record<string, unknown> = {}) {
+		const result = await account.jmap(
+			{ using: [CAP_CORE, CAP_APNS], methodCalls: [[method, { accountId: "lee", ...args }, "c"]] },
+			actor,
+		);
+		return JSON.parse(result.body).methodResponses[0][1];
+	}
+	try {
+		const devices = await push("PushDevice/set", {
+			create: { d: { deviceToken: "ab".repeat(32), bundleId: officialTopic } },
+		});
+		expect(devices.created?.d?.grantId).toBe(grantId);
+		const closed = new Promise<number>((resolve) =>
+			ws.addEventListener("close", (e) => resolve(e.code)),
+		);
+		const change = await plan(suspend);
+		const options = await owner.passkeyChallenge(
+			"agent-key",
+			"household:" + JSON.stringify(change),
+		);
+		const ctx = createExecutionContext();
+		const response = await worker.fetch(
+			new Request<unknown, IncomingRequestCfProperties<unknown>>(ORIGIN + "/admin/server/approve", {
+				method: "POST",
+				headers: {
+					...(await accessHeaders({ sub: "sam-login", email: "sam@example.org" })),
+					origin: ORIGIN,
+					"Content-Type": "application/json",
+				},
+				body: JSON.stringify({ planId: change.id, assertion: await key.assert(options.challenge) }),
+			}),
+			env,
+			ctx,
+		);
+		await waitOnExecutionContext(ctx);
+		expect(response.status).toBe(200);
+		expect(await closed).toBe(1008);
+		await apply({ ...suspend, suspended: false });
+		expect(await d.service("phone", false)).toBeNull();
+		expect((await push("PushDevice/get")).list).toEqual([]);
+	} finally {
+		ws.close();
+	}
 });

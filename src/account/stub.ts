@@ -12,6 +12,10 @@ function householdStub(env: Env, id: string, name: string) {
 	return env.ACCOUNT.getByName(env.INSTANCE_ID + ":" + id + ":" + name);
 }
 
+export function notifySuspension(env: Env, account: { id: string; object: string }) {
+	return householdStub(env, account.id, account.object).suspensionChanged();
+}
+
 // A socket can only exist on an already configured mailbox. Waking an offline
 // member for a hint must not configure a new mailbox.
 export function sendSharedState(

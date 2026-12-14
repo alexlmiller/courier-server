@@ -7,7 +7,7 @@ import {
 	revokeMcpSessions,
 	selfBuildIDs,
 } from "../access-provision";
-import { accountStub, namedStub } from "../account/stub";
+import { accountStub, namedStub, notifySuspension } from "../account/stub";
 import { googleSetup } from "../admin/google";
 import { CAP_CORE, CAP_SETTINGS } from "../jmap/protocol";
 import { liveGrantIds } from "../mcp/oauth";
@@ -338,6 +338,16 @@ for (const scope of ["account", "server"] as const) {
 				planId,
 				typeof value === "string" ? value : undefined,
 			);
+			if (changes.suspended) {
+				try {
+					await notifySuspension(env, changes.suspended);
+				} catch {
+					return c.text(
+						"Account suspended. Could not confirm device disconnection. Refresh and check the mailbox.",
+						502,
+					);
+				}
+			}
 			if (plan.action.op === "access") {
 				// Consume the exact, approved plan before contacting Cloudflare. Never replay a PUT.
 				const current = await d.overview(p);
