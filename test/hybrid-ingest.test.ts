@@ -53,8 +53,8 @@ function add(
 	const parsed = message(from, labels ? "mx.google.com" : "mx.cloudflare.net", to);
 	const id = insertEmail(store, {
 		parsed,
-		blobId: "b" + seq,
-		receiptId: labels ? null : "r" + seq,
+		blobId: `b${seq}`,
+		receiptId: labels ? null : `r${seq}`,
 		receivedAt: now - 1000 + seq,
 		importedBy: labels ? "google" : null,
 		mailboxIds: [mailboxByRole(store, role) as string],
@@ -64,7 +64,7 @@ function add(
 		store.run(
 			"INSERT INTO gmail_item(source,remote_id,email_id,labels,status,inventory,size) VALUES(?,?,?,?,'imported',1,1)",
 			source,
-			"remote" + seq,
+			`remote${seq}`,
 			id,
 			JSON.stringify(labels),
 		);
@@ -90,7 +90,7 @@ function signal(store: Store, id: string, kind: string, actor = "owner") {
 	);
 }
 async function account() {
-	const stub = namedStub(env, "hybrid-" + crypto.randomUUID());
+	const stub = namedStub(env, `hybrid-${crypto.randomUUID()}`);
 	await stub.sortingAdmin();
 	return stub;
 }
@@ -158,7 +158,7 @@ it("trains through the scheduled job, persists only in this mailbox and waits a 
 			"hybrid: repeated authenticated junk",
 		);
 		expect(ingestVerdict(db, message("friend@home.example")).junk).toBe(false);
-		const last = Number(db.meta(HYBRID_META + "_at"));
+		const last = Number(db.meta(`${HYBRID_META}_at`));
 		queueSpamTraining(db, last + 86399999);
 		expect(db.all("SELECT id FROM job WHERE kind='spam-train' AND state='pending'")).toHaveLength(
 			0,
@@ -222,7 +222,7 @@ it("accepts provider labels independently of Trash, protects verified Sent and i
 		expect(profile.protectedSenders.sort()).toEqual(["new@work.example", "sent@work.example"]);
 		await googleAction(db, env, { kind: "unlink", id: "g" });
 		expect(db.meta(HYBRID_META)).toBeUndefined();
-		expect(db.meta(HYBRID_META + "_at")).toBeUndefined();
+		expect(db.meta(`${HYBRID_META}_at`)).toBeUndefined();
 		expect(trainingSamples(db, now)).toEqual([]);
 		trainSpam(db, now);
 		await googleAction(db, env, {

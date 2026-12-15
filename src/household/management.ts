@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+
 import { Hono } from "hono";
 import {
 	canProvisionAccess,
@@ -12,6 +13,7 @@ import { googleSetup } from "../admin/google";
 import { CAP_CORE, CAP_SETTINGS } from "../jmap/protocol";
 import { cleanupSuspension, liveGrantIds } from "../mcp/oauth";
 import type { AssertionInput } from "../passkeys";
+import { required } from "../util/required";
 import { accessMatches, accessPreview, accessSetup, applyAccess } from "./access-members";
 import {
 	action,
@@ -36,7 +38,7 @@ const secured = {
 	"referrer-policy": "no-referrer",
 	"x-content-type-options": "nosniff",
 };
-const subject = (c: Change) => "household:" + JSON.stringify(c);
+const subject = (c: Change) => `household:${JSON.stringify(c)}`;
 function human(env: Env) {
 	if (!env.HOUSEHOLD || env.HOUSEHOLD.app || env.HOUSEHOLD.agent || env.HOUSEHOLD.device)
 		throw new Error("Sign in first");
@@ -72,8 +74,8 @@ async function accountSettings(env: Env, result: Overview) {
 		passwords,
 		delegates,
 		mailbox: { ...state, preferences },
-		google: env.PUBLIC_ORIGIN + "/admin/google/",
-		approve: env.PUBLIC_ORIGIN + "/admin/account/",
+		google: `${env.PUBLIC_ORIGIN}/admin/google/`,
+		approve: `${env.PUBLIC_ORIGIN}/admin/account/`,
 	};
 }
 
@@ -126,7 +128,7 @@ async function serverSettings(env: Env, result: Overview, includeAccess = false)
 		switching: switching?.action ?? null,
 		switchId: switching?.id,
 		cancelling: !!switching?.abortBy,
-		approve: env.PUBLIC_ORIGIN + "/admin/server/",
+		approve: `${env.PUBLIC_ORIGIN}/admin/server/`,
 		...(includeAccess ? { access: await accessPreview(env, active) } : {}),
 	};
 }
@@ -173,7 +175,7 @@ export async function planChange(env: Env, h: Session, input: unknown, version: 
 		deploymentRequired: false,
 		previousValueJSON: previous,
 		scope: actionScope(op.op),
-		url: env.PUBLIC_ORIGIN + "/admin/" + actionScope(op.op) + "/#" + plan.id,
+		url: `${env.PUBLIC_ORIGIN}/admin/${actionScope(op.op)}/#${plan.id}`,
 	};
 }
 export function ordinary(change: Change) {
@@ -235,7 +237,7 @@ export async function applyOrdinary(env: Env, h: Session, planId: string) {
 async function switchWriter(env: Env, plan: Change & { abortBy?: string }, abortBy?: string) {
 	const act = plan.action;
 	if (act.op !== "activate") throw new Error("Invalid target");
-	const target = await mailbox(env.BASE_ENV!, act.account);
+	const target = await mailbox(required(env.BASE_ENV), act.account);
 	const grants = abortBy || plan.abortBy ? [] : await liveGrantIds(target);
 	return accountStub(target).finishSwitch(plan.id, grants, abortBy);
 }
@@ -248,8 +250,8 @@ router.get("/admin/household/", (c) =>
 );
 
 for (const scope of ["account", "server"] as const) {
-	const root = "/admin/" + scope + "/";
-	router.use(root + "*", async (c, next) => {
+	const root = `/admin/${scope}/`;
+	router.use(`${root}*`, async (c, next) => {
 		const h = c.env.HOUSEHOLD;
 		if (!household(c.env) || !h || h.agent || h.app || h.device || h.principal !== c.env.ACCOUNT_ID)
 			return c.notFound();
@@ -258,17 +260,17 @@ for (const scope of ["account", "server"] as const) {
 		await next();
 	});
 	router.get(root, (c) => c.html(html(scope, c.env)));
-	router.get(root + "styles.css", (c) => c.body(style, 200, { "content-type": "text/css" }));
-	router.get(root + "app.js", (c) =>
+	router.get(`${root}styles.css`, (c) => c.body(style, 200, { "content-type": "text/css" }));
+	router.get(`${root}app.js`, (c) =>
 		c.body(script(scope), 200, { "content-type": "text/javascript" }),
 	);
-	router.get(root + "state", async (c) => {
+	router.get(`${root}state`, async (c) => {
 		const overview = await directory(c.env).overview(human(c.env));
 		if (scope === "account") return c.json(await accountSettings(c.env, overview));
 		if (!overview.operator) return c.text("Server admin required", 403);
 		return c.json(await serverSettings(c.env, overview));
 	});
-	router.post(root + ":command", async (c) => {
+	router.post(`${root}:command`, async (c) => {
 		const env = c.env,
 			p = human(env),
 			d = directory(env),
@@ -291,12 +293,12 @@ for (const scope of ["account", "server"] as const) {
 				}
 			}
 			if (cmd === "backup") {
-				const target = await mailbox(env.BASE_ENV!, id.parse(input.account));
+				const target = await mailbox(required(env.BASE_ENV), id.parse(input.account));
 				const result = await accountStub(target).backup();
 				return c.json({ epoch: result.epoch, directory: await d.backup() });
 			}
 			if (cmd === "restore") {
-				const target = await mailbox(env.BASE_ENV!, id.parse(input.account));
+				const target = await mailbox(required(env.BASE_ENV), id.parse(input.account));
 				const name = id.parse(input.target);
 				if (name === target.ACCOUNT_OBJECT || !/^[a-z0-9]{1,16}$/.test(input.epoch))
 					throw new Error("Check restore target");
@@ -331,7 +333,7 @@ for (const scope of ["account", "server"] as const) {
 				if ("error" in verified) return c.text("Passkey confirmation failed.", 403);
 			}
 			if (plan.action.op === "activate") {
-				const box = await mailbox(env.BASE_ENV!, plan.action.account);
+				const box = await mailbox(required(env.BASE_ENV), plan.action.account);
 				await namedStub(box, plan.action.target).checkActivatable();
 			}
 			const changes = await d.apply(
@@ -343,7 +345,7 @@ for (const scope of ["account", "server"] as const) {
 				try {
 					await suspensionStub(env, changes.suspended).suspensionChanged();
 					c.executionCtx.waitUntil(
-						cleanupSuspension(env.BASE_ENV!, changes.suspended.id).catch(() =>
+						cleanupSuspension(required(env.BASE_ENV), changes.suspended.id).catch(() =>
 							console.warn("Suspension cleanup pending", changes.suspended?.id),
 						),
 					);

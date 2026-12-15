@@ -91,11 +91,7 @@ export async function selectAccount(req: Request, base: Env): Promise<Env | Resp
 	if (client || (key && services.length)) {
 		if (!key) return challenge();
 		const authenticated = await dir.authenticate(key.password, client, key.user);
-		if (
-			!authenticated ||
-			!authenticated.app ||
-			!services.some((p) => authenticated.app?.protocols.includes(p))
-		)
+		if (!authenticated?.app || !services.some((p) => authenticated.app?.protocols.includes(p)))
 			return challenge();
 		if (session && authenticated.principal !== session.principal) return denied();
 		session = authenticated;

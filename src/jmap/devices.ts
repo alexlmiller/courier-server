@@ -26,7 +26,7 @@ function validRoute(ctx: MailContext, obj: Record<string, unknown>) {
 	);
 }
 
-export const PUSH_DEVICE: TypeDef = {
+export const PUSH_DEVICE = {
 	name: "PushDevice",
 	properties: {
 		route: { type: "string", maxBytes: 8 },
@@ -82,7 +82,7 @@ export const PUSH_DEVICE: TypeDef = {
 			rows.map((row) => ({ ...JSON.parse(row.data), id: row.id })),
 		);
 	},
-};
+} satisfies TypeDef;
 
 // A reinstall can retain the APNs token but changes the grant and key. Replace
 // only a matching app and environment, after validating the entire new record.
@@ -116,7 +116,7 @@ const SHARED_DEVICE: TypeDef = {
 		if (!scope || !ctx.grantId) return { type: "forbidden" };
 		if (!obj.route || !obj.publicKey)
 			return { type: "invalidProperties", properties: ["publicKey", "route"] };
-		const error = PUSH_DEVICE.beforeCreate!(ctx, obj);
+		const error = PUSH_DEVICE.beforeCreate(ctx, obj);
 		if (error) return error;
 		const devices = findObjects(ctx.store, "SharedPushDevice", "mailbox", scope.accountId);
 		// A removed, re-added member has a fresh epoch. Do not let a late request
@@ -134,7 +134,7 @@ const SHARED_DEVICE: TypeDef = {
 	},
 	beforeUpdate(ctx, obj, patch) {
 		if (patch.eventAlerts) return { type: "invalidProperties", properties: ["eventAlerts"] };
-		return PUSH_DEVICE.beforeUpdate!(ctx, obj, patch);
+		return PUSH_DEVICE.beforeUpdate(ctx, obj, patch);
 	},
 };
 

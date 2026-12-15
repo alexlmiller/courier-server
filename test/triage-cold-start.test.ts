@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Original synthetic fixtures. Keep these out of training and never log real mail here.
+
 import { env, runInDurableObject } from "cloudflare:test";
 import { expect, it } from "vitest";
 import { authenticatedFrom } from "../src/account/spam";
@@ -9,6 +10,7 @@ import { ingestVerdict } from "../src/jmap/spam";
 import { parseEmail } from "../src/mailcore";
 import { runTriage } from "../src/triage";
 import { activeSplits, placeThread } from "../src/triage/splits";
+import { required } from "../src/util/required";
 import examples from "./cold-start.json";
 import evaluation from "./cold-start-evaluation.json";
 
@@ -74,7 +76,7 @@ function evaluate(store: Store, row: Example) {
 		const mac = placeThread(splits, [ctx], "mac").placements;
 		expect(placeThread(splits, [ctx], "iPhone").placements, row.id).toEqual(mac);
 		expect(mac, row.id).toHaveLength(1);
-		return mac[0]!;
+		return required(mac[0]);
 	}
 	const initial = placement(starter);
 	expect(initial.rollupId, row.id).toBeNull();

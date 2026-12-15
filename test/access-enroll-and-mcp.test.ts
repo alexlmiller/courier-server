@@ -277,7 +277,7 @@ describe("Human Access JWT enforcement for /enroll and Managed OAuth for /mcp", 
 		const bindings = { ...env, COURIER_CALLBACK_SCHEMES: "org.example.courier" } as Bindings;
 		for (const uri of [
 			"org.other.courier:/oauth/callback",
-			approved + "?extra",
+			`${approved}?extra`,
 			"https://example.org/",
 		]) {
 			url.searchParams.set("redirect_uri", uri);
@@ -302,7 +302,7 @@ describe("Human Access JWT enforcement for /enroll and Managed OAuth for /mcp", 
 		);
 		expect(deny.status).toBe(302);
 		expect(deny.headers.get("location")).toBe(
-			approved + "?state=state-1234567890abcdef&error=access_denied",
+			`${approved}?state=state-1234567890abcdef&error=access_denied`,
 		);
 	});
 

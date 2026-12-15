@@ -87,7 +87,7 @@ it("uses a passkey behind Access without native device enrollment and revokes th
 	for (const scope of ["mail", ""]) {
 		const other = new URLSearchParams(query);
 		other.set("scope", scope);
-		const denied = await request("/authorize?" + other);
+		const denied = await request(`/authorize?${other}`);
 		expect(denied.status).toBe(302);
 		expect(new URL(denied.headers.get("location") ?? "").searchParams.get("error")).toBe(
 			"invalid_scope",
@@ -166,7 +166,7 @@ it("uses a passkey behind Access without native device enrollment and revokes th
 	});
 	const revoke = await request("/grants/current/revoke", {
 		method: "POST",
-		headers: { Origin: ORIGIN, Authorization: "Bearer " + grant.access_token },
+		headers: { Origin: ORIGIN, Authorization: `Bearer ${grant.access_token}` },
 	});
 	expect(revoke.ok).toBe(true);
 	expect((await session()).status).toBe(401);

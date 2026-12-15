@@ -792,12 +792,12 @@ describe("spam v2: heuristics, domain auto-learning and Naive Bayes", () => {
 			const b = await boxes();
 			const update: Record<string, unknown> = {};
 			for (const sender of ["a", "b", "c"]) {
-				const id = await deliver(sender + "@" + domain);
+				const id = await deliver(`${sender}@${domain}`);
 				update[id] = { mailboxIds: { [b.junk as string]: true } };
 			}
 			await jmap([["Email/set", { accountId: "alex", update }, "spam"]]);
-			expect(await rules("a@" + domain)).toHaveLength(1);
-			expect(await rules("@" + domain)).toEqual([]);
+			expect(await rules(`a@${domain}`)).toHaveLength(1);
+			expect(await rules(`@${domain}`)).toEqual([]);
 		},
 	);
 	it("retains non-English words and uses bounded overlapping CJK pairs", () => {
@@ -812,7 +812,7 @@ describe("spam v2: heuristics, domain auto-learning and Naive Bayes", () => {
 			preview: "",
 			headers: [],
 		});
-		expect(tokens).toEqual(expect.arrayContaining(words.map((word) => "s:" + word)));
+		expect(tokens).toEqual(expect.arrayContaining(words.map((word) => `s:${word}`)));
 	});
 	it("auto-promotes a non-shared domain to learned junk after 3 distinct senders and clears it on rescue", async () => {
 		const b = await boxes();

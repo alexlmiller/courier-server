@@ -577,8 +577,8 @@ describe("Contextual splits & runtime configuration", () => {
 					pass("shop.example"),
 					"From: offers@shop.example",
 					"To: alex@household.test",
-					"Subject: " + subject,
-					"Message-ID: <sort-" + id + "@shop.example>",
+					`Subject: ${subject}`,
+					`Message-ID: <sort-${id}@shop.example>`,
 				],
 				{ mailFrom: "offers@shop.example" },
 			);
@@ -641,16 +641,16 @@ describe("Contextual splits & runtime configuration", () => {
 			["notice", "dev"],
 			["pinned", "admin"],
 		] as const) {
-			const sender = local + "@service.example";
+			const sender = `${local}@service.example`;
 			const id = await deliver(
 				object,
 				[
 					pass("service.example"),
-					"From: " + sender,
-					"To: " + own[0],
+					`From: ${sender}`,
+					`To: ${own[0]}`,
 					"Cc: team@household.test",
 					"Subject: Updates",
-					"Message-ID: <" + sender + ">",
+					`Message-ID: <${sender}>`,
 				],
 				{ mailFrom: sender },
 			);
@@ -697,8 +697,8 @@ describe("Contextual splits & runtime configuration", () => {
 						pass("service.example"),
 						"From: notify@service.example",
 						"To: alex@household.test",
-						"Subject: " + subject,
-						"Message-ID: <update-" + index + "@service.example>",
+						`Subject: ${subject}`,
+						`Message-ID: <update-${index}@service.example>`,
 					],
 					{ mailFrom: "notify@service.example" },
 				),
@@ -776,7 +776,7 @@ describe("Contextual splits & runtime configuration", () => {
 		const headers = [
 			pass("docusign.net"),
 			"From: notify@docusign.net",
-			"To: " + own[0],
+			`To: ${own[0]}`,
 			"Subject: Agreement",
 			"Message-ID: <signing@docusign.net>",
 		];
@@ -818,9 +818,9 @@ describe("Contextual splits & runtime configuration", () => {
 					[
 						pass("service.example"),
 						"From: notify@service.example",
-						"To: " + own[0],
-						"Subject: " + subject,
-						"Message-ID: <notice-" + index + "@service.example>",
+						`To: ${own[0]}`,
+						`Subject: ${subject}`,
+						`Message-ID: <notice-${index}@service.example>`,
 					],
 					{ mailFrom: "notify@service.example" },
 				),

@@ -261,7 +261,7 @@ it("requires a server passkey for the exact Access sync preview and consumes it 
 	await stub.passkeyRegister(await key.register(reg.challenge));
 	const post = (url: string, body: unknown) =>
 		householdRoutes.request(
-			"/admin/" + url,
+			`/admin/${url}`,
 			{ method: "POST", body: JSON.stringify(body) },
 			scoped,
 		);

@@ -69,7 +69,7 @@ async function client(service: Protocol, managed: boolean) {
 		}
 	await apply({ op: "alias", account: "sam", address: "alias@household.test", sendAs: false });
 	const as = (address: string) =>
-		request("GET", discovery, "", {}, "Basic " + btoa(address + ":" + password));
+		request("GET", discovery, "", {}, `Basic ${btoa(`${address}:${password}`)}`);
 	expect((await as("alias@household.test")).status).toBeLessThan(400);
 	expect((await as("somebody@household.test")).status).toBe(401);
 	const session = await d.authenticate(password, true);
@@ -107,7 +107,7 @@ for (const managed of [false, true])
 				const accountId = session.primaryAccounts[mail];
 				if (!accountId) throw Error("Missing primary mail account");
 				for (const name of ["settings", "tracking", "calendar", "apns", "triage"]) {
-					const cap = "https://alexmiller.net/jmap/" + name;
+					const cap = `https://alexmiller.net/jmap/${name}`;
 					expect(session.capabilities[cap]).toBeUndefined();
 					expect(session.primaryAccounts[cap]).toBeUndefined();
 					expect(session.accounts[accountId]?.accountCapabilities[cap]).toBeUndefined();
@@ -242,9 +242,9 @@ for (const managed of [false, true])
 						properties("<c:calendar-home-set/><card:addressbook-home-set/>"),
 					);
 					const deniedHome = calendar ? "card:addressbook-home-set" : "c:calendar-home-set";
-					expect(homes).not.toContain("<" + deniedHome + "><d:href>");
+					expect(homes).not.toContain(`<${deniedHome}><d:href>`);
 					expect(homes).toContain(
-						"<d:prop><" + deniedHome + "/></d:prop><d:status>HTTP/1.1 404 Not Found",
+						`<d:prop><${deniedHome}/></d:prop><d:status>HTTP/1.1 404 Not Found`,
 					);
 					expect(homes).not.toContain("<d:prop></d:prop>");
 					const home = capture(

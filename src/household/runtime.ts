@@ -4,7 +4,7 @@ import { directory, household, keyFor, type Runtime, type Session } from "./mode
 // All storage paths, including checkpoint listings, use logical account IDs.
 // Restore targets and replicas see the same namespace as the active writer.
 export function bucketFor(bucket: R2Bucket, id: string): R2Bucket {
-	const prefix = "accounts/" + id + "/";
+	const prefix = `accounts/${id}/`;
 	function relative<T extends R2Object | null>(o: T): T {
 		if (!o) return o;
 		if (!o.key.startsWith(prefix)) throw new Error("Unexpected bucket prefix");
@@ -38,13 +38,15 @@ export function bucketFor(bucket: R2Bucket, id: string): R2Bucket {
 	} as R2Bucket;
 }
 export async function scope(base: Env, r: Runtime): Promise<Env> {
-	const material = base.INSTALL_KEY!;
-	const label = base.INSTANCE_ID + ":" + r.id + ":";
-	const [smtp, google, feed, backup] = await Promise.all(
-		["smtp", "google", "feed", "backup:" + base.BACKUP_HMAC_KEY].map((k) =>
-			keyFor(material, label + k),
-		),
-	);
+	const material = base.INSTALL_KEY;
+	if (!material) throw new Error("Missing installation key");
+	const label = `${base.INSTANCE_ID}:${r.id}:`;
+	const [smtp, google, feed, backup] = await Promise.all([
+		keyFor(material, `${label}smtp`),
+		keyFor(material, `${label}google`),
+		keyFor(material, `${label}feed`),
+		keyFor(material, `${label}backup:${base.BACKUP_HMAC_KEY}`),
+	]);
 	const env = Object.assign({}, base, r.secrets, {
 		ACCOUNT_ID: r.id,
 		ACCOUNT_OBJECT: r.object,
@@ -54,12 +56,12 @@ export async function scope(base: Env, r: Runtime): Promise<Env> {
 		// The public household worker has no mailbox-aware tracking endpoint.
 		TRACKING_HMAC_KEY: "",
 		ALLOWED_ACCOUNT: r.id,
-		MAIL_SMTP_KEY: smtp!,
+		MAIL_SMTP_KEY: smtp,
 		// A legacy single-user refresh token must never be inherited by another mailbox.
 		GOOGLE_CALENDAR_OAUTH: "",
-		GOOGLE_TOKEN_KEY: google!,
-		FEED_URL_KEY: feed!,
-		BACKUP_HMAC_KEY: backup!,
+		GOOGLE_TOKEN_KEY: google,
+		FEED_URL_KEY: feed,
+		BACKUP_HMAC_KEY: backup,
 		SEND_ENABLED: String(r.sending),
 		SHADOW_FORWARD_TO: "",
 	});

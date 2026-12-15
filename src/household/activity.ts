@@ -58,9 +58,9 @@ export function describeActivity(row: Activity) {
 		if (was !== now) actions.push(now ? on : off);
 	}
 	if (row.added?.length && row.removed?.length)
-		actions.push("Moved from " + row.removed.join(", ") + " to " + row.added.join(", "));
-	else if (row.added?.length) actions.push("Added to " + row.added.join(", "));
-	else if (row.removed?.length) actions.push("Removed from " + row.removed.join(", "));
+		actions.push(`Moved from ${row.removed.join(", ")} to ${row.added.join(", ")}`);
+	else if (row.added?.length) actions.push(`Added to ${row.added.join(", ")}`);
+	else if (row.removed?.length) actions.push(`Removed from ${row.removed.join(", ")}`);
 	return (
 		actions.join(" · ") ||
 		(detail.keywords?.includes("$draft") ? "Updated a draft" : "Updated a message")
@@ -86,7 +86,7 @@ function page(
 	const name = (actor: string) =>
 		actor === "server"
 			? "Server"
-			: actor === "member:" + principal
+			: actor === `member:${principal}`
 				? `You (${principal})`
 				: actor.replace(/^member:/, "");
 	const path = box ? boxPath(box) : root;
@@ -145,7 +145,7 @@ function page(
 	}
 	${rows.length ? html`<ol>${rows.map(entry)}</ol>` : html`<p class="empty muted">${older ? "No earlier activity." : "No activity yet."}</p>`}
 	</section>
-	${last && rows.length === PAGE_SIZE ? html`<a class="btn older" href="${path + "?before=" + last.seq}">Older activity →</a>` : ""}`
+	${last && rows.length === PAGE_SIZE ? html`<a class="btn older" href="${`${path}?before=${last.seq}`}">Older activity →</a>` : ""}`
 			: inboxes
 	}
 	</div>`;
@@ -156,7 +156,7 @@ function page(
 <body>${portal(env, "activity", String(body))}</body></html>`;
 }
 
-activityRoutes.get(root + "style.css", (c) =>
+activityRoutes.get(`${root}style.css`, (c) =>
 	c.body(
 		`
 .activity{overflow-wrap:anywhere}
@@ -189,7 +189,7 @@ activityRoutes.get(root + "style.css", (c) =>
 		{ ...headers, "content-type": "text/css; charset=utf-8" },
 	),
 );
-activityRoutes.get(root + "view.js", (c) =>
+activityRoutes.get(`${root}view.js`, (c) =>
 	c.body(
 		`
 for (const t of document.querySelectorAll("time")) t.textContent=new Date(t.dateTime).toLocaleString();

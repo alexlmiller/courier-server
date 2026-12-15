@@ -375,7 +375,7 @@ describe("Login expiry, feedback signals, and Workers AI privacy veto", () => {
 			const store = new Store(state.storage, "alex");
 			const plan = store
 				.all<{ detail: string }>(
-					"EXPLAIN QUERY PLAN " + LOGIN_PRIOR_SQL,
+					`EXPLAIN QUERY PLAN ${LOGIN_PRIOR_SQL}`,
 					'from_addr : "no-reply@substack.com"',
 					"no-reply@substack.com",
 				)

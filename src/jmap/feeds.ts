@@ -58,7 +58,9 @@ const interval = (v: unknown) =>
 
 export const CALENDAR_FEED: TypeDef = {
 	name: "CalendarFeed",
+	unique: "creationId",
 	properties: {
+		creationId: { type: "Id", immutable: true, maxBytes: 66 },
 		/** Write-only: stored sealed in feed_fetch, and null here. */
 		url: { type: "string", required: true, maxBytes: 2100 },
 		urlHost: { type: "string", serverSet: true },
@@ -77,6 +79,11 @@ export const CALENDAR_FEED: TypeDef = {
 	beforeCreate: (ctx, obj) => {
 		const refused = agent(ctx.store);
 		if (refused) return refused;
+		if (
+			obj.creationId != null &&
+			!/^new-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(String(obj.creationId))
+		)
+			return { type: "invalidProperties", properties: ["creationId"] };
 		if (!interval(obj.intervalMinutes))
 			return { type: "invalidProperties", properties: ["intervalMinutes"] };
 		if (obj.color !== null && !/^#[0-9A-Fa-f]{6}$/.test(String(obj.color)))

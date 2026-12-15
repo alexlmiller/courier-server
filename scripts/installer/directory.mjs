@@ -89,7 +89,7 @@ export async function verifyDirectory(reference, sealed, key) {
 	for (const [pair, epoch] of Object.entries(s.pushEpochs ?? {})) {
 		const [box, member] = pair.split(":");
 		requireValid(
-			pair === box + ":" + member &&
+			pair === `${box}:${member}` &&
 				get(box) &&
 				Object.hasOwn(get(box).members, member) &&
 				epoch <= s.version,
@@ -97,7 +97,7 @@ export async function verifyDirectory(reference, sealed, key) {
 	}
 	if (s.appLinks) action.parse({ op: "apps", links: s.appLinks });
 	for (const [name, value] of Object.entries(s.secrets))
-		requireValid(await crypt(key, instance + ":" + name, value, true));
+		requireValid(await crypt(key, `${instance}:${name}`, value, true));
 	const count = Object.keys(s.accounts).length;
 	return {
 		metadata: s,

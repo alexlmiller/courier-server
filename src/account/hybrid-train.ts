@@ -6,7 +6,7 @@ import { HYBRID_MAX_ROWS } from "./hybrid-fit";
 import { authenticatedFrom, singleFrom } from "./spam";
 import type { Store } from "./store";
 
-const LAST_FIT = HYBRID_META + "_at";
+const LAST_FIT = `${HYBRID_META}_at`;
 const DAY = 86_400_000;
 const JOB = "spam-train";
 

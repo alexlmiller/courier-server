@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+
 import { env, reset, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { Store } from "../src/account/store";
@@ -11,6 +12,7 @@ import { session } from "../src/jmap/routes";
 import { officialTopic } from "../src/push/envelope";
 import { notifySharedDevices } from "../src/push/shared";
 import { base64 } from "../src/util/ids";
+import { required } from "../src/util/required";
 
 async function setup() {
 	await reset();
@@ -198,7 +200,7 @@ it("does not offer tracking or unbound contextual sorting in a household", async
 	expect(scoped.TRACKING_HMAC_KEY).toBeFalsy();
 	expect(advertised.capabilities).not.toHaveProperty([CAP_TRACKING]);
 	expect(advertised.primaryAccounts).not.toHaveProperty([CAP_TRACKING]);
-	const caps = advertised.accounts.sam!.accountCapabilities;
+	const caps = required(advertised.accounts.sam).accountCapabilities;
 	expect(caps).not.toHaveProperty([CAP_TRACKING]);
 	expect(caps[CAP_TRIAGE].contextualImport).toBe(false);
 });

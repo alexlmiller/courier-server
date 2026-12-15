@@ -23,7 +23,7 @@ const CHALLENGE =
 export function noticeKind(parsed: Pick<ParsedEmail, "subject" | "preview" | "from">) {
 	const subject = (parsed.subject ?? "").replace(/\s+/g, " ");
 	if (REQUEST.test(subject)) return null;
-	const text = subject + "\n" + (parsed.preview ?? "").replace(/\s+/g, " ");
+	const text = `${subject}\n${(parsed.preview ?? "").replace(/\s+/g, " ")}`;
 	if (SIGN_IN_EVENT.some((pattern) => pattern.test(text))) {
 		return CHALLENGE.test(text) ? null : "login notice";
 	}

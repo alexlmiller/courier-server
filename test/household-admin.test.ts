@@ -60,7 +60,7 @@ async function browser(name = "sam", overrides: Partial<Env> = {}) {
 		const ctx = createExecutionContext();
 		const result = await worker.fetch(
 			new Request<unknown, IncomingRequestCfProperties<unknown>>(
-				"https://mail.test/admin/" + path,
+				`https://mail.test/admin/${path}`,
 				{
 					headers: {
 						"Cf-Access-Jwt-Assertion": token,
@@ -330,7 +330,7 @@ it("exposes management over MCP only to the assigned service key and verifies ap
 	const svc = "synthetic-agent.access";
 	const scoped = await mailbox(env, "sam", owner);
 	const id = await accountStub(scoped).agentKeyCreate("Assistant", "synthetic", svc);
-	const agent = "key:" + id;
+	const agent = `key:${id}`;
 	await d.associate(svc, "sam", agent);
 	const token = await makeKeyAndSign({
 		aud: ["mcp-aud"],
@@ -389,7 +389,7 @@ it("exposes management over MCP only to the assigned service key and verifies ap
 		input: { op: "account", id: "group", address: "group@household.test" },
 	});
 	expect(pending.confirmation).toBe(true);
-	expect(pending.url).toBe("https://mail.test/admin/server/#" + pending.plan.id);
+	expect(pending.url).toBe(`https://mail.test/admin/server/#${pending.plan.id}`);
 	expect(await call("tools/call", "settings_apply", { planId: pending.plan.id })).toBe(false);
 	expect(await d.resolve("group@household.test")).toBeNull();
 	const ordinary = await call("tools/call", "settings_plan", {
@@ -544,7 +544,7 @@ it("publishes reviewed app links to members without granting server access", asy
 	expect(await (await member("api/state")).json()).toMatchObject({ appLinks: defaults });
 	const { version } = await (await member("account/state")).json<{ version: number }>();
 	for (const scope of ["server", "account"])
-		expect((await member(scope + "/plan", { input, version })).status).toBe(403);
+		expect((await member(`${scope}/plan`, { input, version })).status).toBe(403);
 	let admin = await browser();
 	const script = await (await admin("server/app.js")).text();
 	expect(script).toContain("Use Courier’s invite");
@@ -555,9 +555,9 @@ it("publishes reviewed app links to members without granting server access", asy
 		{ ...links, testFlight: "https://example.org/join/Sample01" },
 		{ ...links, testFlight: "http://blackboxin.com/courier-testflight" },
 		{ ...links, testFlight: "https://blackboxin.com/another-path" },
-		{ ...links, testFlight: official.testFlight + "/other" },
-		{ ...links, testFlight: official.testFlight + "?redirect=other" },
-		{ ...links, testFlight: official.testFlight + "#other" },
+		{ ...links, testFlight: `${official.testFlight}/other` },
+		{ ...links, testFlight: `${official.testFlight}?redirect=other` },
+		{ ...links, testFlight: `${official.testFlight}#other` },
 		{ ...links, source: "https://github.com/example/courier?token=synthetic" },
 		{ ...links, source: "javascript:alert(0)" },
 	])
@@ -662,10 +662,10 @@ it("explains rule-based sorting only when contextual AI is off", () => {
 		"M",
 		"h",
 		"btn",
-		ADMIN_JS.slice(
+		`${ADMIN_JS.slice(
 			ADMIN_JS.indexOf("function ruleEditor("),
 			ADMIN_JS.indexOf("function splitView("),
-		) + ";return ruleEditor({})",
+		)};return ruleEditor({})`,
 	);
 	const render = (aiEnabled: boolean) =>
 		JSON.stringify(
