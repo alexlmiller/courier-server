@@ -1,6 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { ParsedEmail } from "../mailcore";
 
+const CALENDAR_INVITE_SUBJECT =
+	/^(?:(?:updated|canceled|cancelled)\s+)?invitation(?:\s+\[[^\]]+\])?:/i;
+
+export function isCalendarInvite(parsed: ParsedEmail): boolean {
+	if (CALENDAR_INVITE_SUBJECT.test(parsed.subject ?? "")) return true;
+	return (parsed.parts ?? []).some(
+		(p) => /^(?:text\/calendar|application\/ics)$/i.test(p.type) || /\.ics$/i.test(p.name ?? ""),
+	);
+}
+
 // A recovery link or an alternate signing code in a notice isn't a login request.
 // Use the persisted preview so background sorting can recognize the same event.
 const SIGNING = [

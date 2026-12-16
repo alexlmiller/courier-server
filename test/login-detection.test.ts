@@ -3,12 +3,13 @@
 // mute bypass, 1h / on-use expiry, and structured messageType metadata.
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
+import { isProtectedFromAutoRouting } from "../src/account/routing";
 import { Store } from "../src/account/store";
 import { namedStub } from "../src/account/stub";
 import { insertEmail, mailboxByRole } from "../src/jmap/mail";
 import { CAP_CORE, CAP_MAIL, CAP_TRIAGE } from "../src/jmap/protocol";
 import { parseEmail } from "../src/mailcore";
-import { alertReason } from "../src/push/policy";
+import { alertReason, isCode } from "../src/push/policy";
 import {
 	detectLogin,
 	expireLoginEmail,
@@ -30,6 +31,95 @@ function mimeBytes(headers: string[], body: string, contentType = "text/plain; c
 }
 
 describe("Contextual login code scoring", () => {
+	it("keeps calendar invites and dial-in credentials out of login actions and alerts", async () => {
+		const from = "host@meetings.example";
+		const headers = [
+			"Authentication-Results: mx.cloudflare.net; dmarc=pass header.from=meetings.example",
+			`From: <${from}>`,
+			"To: <alex@household.test>",
+		];
+		const planning = [...headers, "Subject: Planning"];
+		const calendar = (type: string) =>
+			mimeBytes(
+				planning,
+				[
+					"--parts",
+					"Content-Type: text/plain",
+					"",
+					"Your login code is 482913.",
+					"--parts",
+					`Content-Type: ${type}`,
+					"",
+					"BEGIN:VCALENDAR",
+					"METHOD:REQUEST",
+					"BEGIN:VEVENT",
+					"SUMMARY:Planning",
+					"END:VEVENT",
+					"END:VCALENDAR",
+					"--parts--",
+				].join("\r\n"),
+				'multipart/mixed; boundary="parts"',
+			);
+		const invitations = [
+			calendar("text/calendar; method=REQUEST"),
+			calendar("application/ics"),
+			calendar("application/octet-stream; name=invite.ics"),
+			mimeBytes([...headers, "Subject: Updated invitation: Planning"], "Passcode: 482913"),
+			mimeBytes(
+				[...headers, "Subject: Invitation: Planning"],
+				'<a href="https://meetings.example/auth/callback?token=AbCdEfGhIjKlMnOpQrStUvWxYz0123456789">Sign in to join</a>',
+				"text/html",
+			),
+			mimeBytes(planning, "Join by phone: +1 555-0100. Access code: 482913#"),
+			mimeBytes(planning, "Join Zoom Meeting\r\nMeeting ID: 123 456 789\r\nPasscode: 482913"),
+			mimeBytes(planning, "Join with Google Meet\r\nPhone login code: 482913"),
+			mimeBytes(planning, "Phone login code: 482913"),
+			mimeBytes(planning, "https://meet.google.com/abc-defg-hij\r\nPasscode: 482913"),
+			mimeBytes(planning, "Dial-in code: 482913. Enter this code to join."),
+			mimeBytes(
+				planning,
+				"<p>Microsoft Teams meeting</p><p>Meeting ID: 123456</p><p>Passcode: 482913</p>",
+				"text/html",
+			),
+		] as const;
+		// The independent privacy screen must still suppress sensitive text.
+		expect(isCode(parseEmail(invitations[0]))).toBe(true);
+		await runInDurableObject(namedStub(env, "login-invites"), (_instance, state) => {
+			const store = new Store(state.storage, "alex");
+			for (const raw of invitations) {
+				const parsed = parseEmail(raw);
+				const label = `${parsed.parts.at(-1)?.type} ${parsed.preview}`;
+				expect(detectLogin(parsed, { authFrom: from, raw, senderPrior: 3 }), label).toEqual({
+					code: null,
+					links: [],
+					tier: "none",
+					primaryKind: null,
+				});
+				const t = runTriage(store, parsed, OWN, [], [], "", undefined, undefined, raw);
+				expect(t.category, label).not.toBe("code");
+				expect(
+					t.facts.some((f) => f.kind === "code" || f.kind === "loginLink"),
+					label,
+				).toBe(false);
+				expect(alertReason(store, parsed), label).toBeNull();
+				expect(isProtectedFromAutoRouting(parsed, t), label).toBe(false);
+			}
+		});
+	});
+
+	it("keeps sign-in codes from meeting providers even with quoted dial-in details", () => {
+		const raw = mimeBytes(
+			["From: <auth@zoom.example>", "Subject: Your Zoom verification code"],
+			"Use this code to sign in to join the meeting: 482913. Do not share it with anyone, even if they call in.\r\n> Join Zoom Meeting\r\n> Passcode: 828282",
+		);
+		expect(detectLogin(parseEmail(raw), { authFrom: "auth@zoom.example", raw }).code).toMatchObject(
+			{
+				code: "482913",
+				tier: "sure",
+			},
+		);
+	});
+
 	it("rejects promo codes and subscriber counts (zero false positives)", () => {
 		const cases: [string, string, string][] = [
 			["deals@brand.example", "Use code SAVE20 for 20% off this weekend", "Shop now!"],

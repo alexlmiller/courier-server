@@ -18,9 +18,9 @@ import {
 } from "../push/policy";
 import { CONSUMER_DOMAINS } from "../util/consumer-domains";
 import { detectLogin, type LoginDetection, type LoginLinkKind } from "./login";
-import { noticeKind } from "./notices";
+import { isCalendarInvite, noticeKind } from "./notices";
 
-export const RULES_VERSION = 12;
+export const RULES_VERSION = 13;
 
 export type Importance = "high" | "normal" | "low";
 /** Built-in baseline categories; runtime splits may introduce additional slugs (`src/triage/splits.ts`). */
@@ -381,13 +381,6 @@ const ACTION_URGENT = new RegExp(
 );
 
 const GROUP_MODERATION_REPORT = /\bmoderator['’]s\s+spam\s+report\b/i;
-const CALENDAR_INVITE_SUBJECT =
-	/^(?:(?:updated|canceled|cancelled)\s+)?invitation(?:\s+\[[^\]]+\])?:/i;
-
-function isCalendarInvite(parsed: ParsedEmail): boolean {
-	if (CALENDAR_INVITE_SUBJECT.test(parsed.subject ?? "")) return true;
-	return parsed.parts.some((p) => p.type.toLowerCase() === "text/calendar");
-}
 
 /** True when `List-Id` matches a Google Group / mailing list backing a pitch address (`local@domain` -> `<local.domain>`). */
 function matchesPitchListId(parsed: ParsedEmail, pitchSet: Set<string>): boolean {

@@ -8,7 +8,7 @@
 import type { ParsedEmail } from "../mailcore";
 import { cleanLink, type LoginAnchor, loginAnchors } from "../push/links";
 import { domainOf, isBulk } from "../push/policy";
-import { noticeKind } from "./notices";
+import { isCalendarInvite, noticeKind } from "./notices";
 
 export type LoginTier = "sure" | "probable" | "none";
 export type LoginLinkKind = "signIn" | "verify" | "reset" | "subscribe";
@@ -102,6 +102,14 @@ export function stripQuotedAndFooter(text: string): string {
 
 // ---------------------------------------------------------------------------------------------
 // Code detection
+
+// Plain meeting notices can lose the calendar part when forwarded. Look for
+// conference instructions in the unquoted text, not the provider's name alone.
+const MEETING_ACCESS =
+	/\b(?:meeting|conference|webinar|dial[- ]?in|call[- ]?in)\s+(?:id|number|(?:access\s+|log[- ]?in\s+)?code|passcode|pin)\b|\bphone\s+log[- ]?in\s+code\s*[:#-]\s*\d/i;
+const MEETING_JOIN =
+	/\b(?:join by phone|join with google meet|join (?:zoom|microsoft teams) meeting|one[ -]tap mobile|(?:dial[- ]?in|call[- ]?in)(?: details)?\s*[:+]|teams\.microsoft\.com\/l\/meetup-join\/|zoom\.us\/j\/|meet\.google\.com\/[a-z]{3}-[a-z]{4}-[a-z]{3})/i;
+const MEETING_CREDENTIAL = /\b(?:passcode|pin|(?:access|log[- ]?in) code)\b/i;
 
 const LOGIN_PHRASE =
 	/\b(?:verification|verify|sign[- ]?in|log[- ]?in|one[- ]time|otp|2fa|two[- ]factor|security|auth(?:entication)?|confirmation|device|access|password[- ]reset)\s+(?:code|pin|passcode|token)\b|\b(?:one[- ]time\s+(?:password|passcode)|passcode|otp|2fa\s+code)\b|\b(?:enter|use|input|type)\s+(?:this|the)\s+(?:verification\s+|security\s+|sign[- ]?in\s+|log[- ]?in\s+|one[- ]time\s+)?(?:code|passcode|pin)\b|\b(?:enter|use|input|type)\s+[A-Z0-9][A-Z0-9 -]{2,11}\s+to\s+(?:sign[- ]?in|log[- ]?in|verify|confirm|authenticate|complete\s+(?:your\s+)?(?:sign[- ]?in|log[- ]?in))\b|\byour\s+(?:[a-z0-9._-]{1,24}\s+)?(?:(?:verification|security|sign[- ]?in|log[- ]?in|one[- ]time|otp|2fa)\s+)?(?:code|passcode|pin)\s*(?:is\b|:)/i;
@@ -587,9 +595,17 @@ function detectLinks(
  */
 export function detectLogin(parsed: ParsedEmail, opts: LoginDetectOptions): LoginDetection {
 	try {
-		if (noticeKind(parsed)) return { code: null, links: [], tier: "none", primaryKind: null };
 		const rawBody = parsed.searchText?.trim() ? parsed.searchText : parsed.preview;
 		const bodyText = stripQuotedAndFooter(rawBody);
+		const text = `${parsed.subject ?? ""}\n${bodyText}`;
+		if (
+			noticeKind(parsed) ||
+			isCalendarInvite(parsed) ||
+			MEETING_ACCESS.test(text) ||
+			(MEETING_JOIN.test(text) && MEETING_CREDENTIAL.test(text))
+		) {
+			return { code: null, links: [], tier: "none", primaryKind: null };
+		}
 		const prior = opts.senderPrior ?? 0;
 		const { matches: links, totalLinks } = detectLinks(
 			parsed,

@@ -147,6 +147,7 @@ or a request. The first question wins, else the first request.
 Delivery, import and re-sort use the same detector. It scores HTTPS links using the
 subject, link text, path and surrounding instructions. A token in a URL, a generic
 “Continue” button or a number alone is insufficient. Courier never opens links in mail.
+Calendar invitations and conference dial-in instructions produce no sign-in code or link.
 
 Document signing and completed sign-ins default to Other. Recovery links and alternate
 signing codes in these notices create no login action. Signing envelopes stay local.
