@@ -121,7 +121,8 @@ const EXPIRY_SAFETY =
 	/\b(?:expires?\s+in|valid\s+for|expiring\s+in|do\s+not\s+share|don'?t\s+share|never\s+share|didn'?t\s+request|did\s+not\s+request|if\s+this\s+wasn'?t\s+you|single[- ]use)\b/i;
 
 const PROMO_BOUND =
-	/\b(?:use\s+(?:promo\s+|discount\s+|coupon\s+)?code|enter\s+(?:promo\s+|discount\s+|coupon\s+)?code|promo\s+code|coupon\s+code|discount\s+code|voucher\s+code|referral\s+code|at\s+checkout|%\s*off|\boff\s+your\s+order|free\s+shipping)\b/i;
+	/\b(?:(?:promo|coupon|discount|voucher|referral)\s+code|at\s+checkout|%\s*off|off\s+your\s+order|free\s+shipping)\b/i;
+const GENERIC_CODE = /\b(?:use|enter)\s+code\b/i;
 
 const NON_CODE_LABEL =
 	/\b(?:order|invoice|tracking|booking|reservation|reference|ref|ticket|issue|pull\s+request|pr|account|routing|policy|claim|case|flight|receipt|confirmation\s+number|member(?:ship)?|customer|shipment|transaction|cve-\d{4}-?|ghsa-|dependency|advisory)\s*(?:#|no\.?|number|id)?\s*:?\s*$/i;
@@ -226,6 +227,8 @@ function detectCode(
 
 	const masked = maskUrls(combined);
 	const subjectEnd = subject.length;
+	const verificationSubject = /\bverification\s+code\b/i.test(subject);
+	const promoSubject = PROMO_BOUND.test(subject) || /\bcoupon\b/i.test(subject);
 	const bulk = isBulk(parsed);
 	const shortOnePurpose = bodyText.length <= 600 && linkCount <= 3;
 	const longManyLinks = bodyText.length > 1500 || linkCount > 8;
@@ -274,7 +277,34 @@ function detectCode(
 		let hasStrongAgainst = false;
 
 		// Evidence FOR
+		// "Use code" usually signals a promotion. Only exempt the token directly
+		// between that instruction and its login purpose.
+		const source = inSubject ? subject : bodyText;
+		const offset = inSubject || !subject ? idx : idx - subjectEnd - 1;
+		const prefix = source.slice(Math.max(0, offset - 40), offset);
+		const suffix = source.slice(offset + rawToken.length, offset + rawToken.length + 24);
+		const signInInstruction =
+			/\b(?:use|enter)\s+code\s*:?\s*$/i.test(prefix) &&
+			/^\s+to\s+(?:sign[- ]?in|log[- ]?in)\b/i.test(suffix);
+		const verificationInstruction =
+			!inSubject &&
+			verificationSubject &&
+			/\benter\s+the\s+following\s+code\s*:?\s*$/i.test(prefix);
+		// Some portals label the digits first, then put the instructions and
+		// non-sharing warning in separate sentences. Neither alone identifies an OTP.
+		const instructions = source.slice(offset + rawToken.length, offset + rawToken.length + 180);
+		const portalInstruction =
+			!inSubject &&
+			isSixDigits &&
+			/\bcode\s*:\s*$/i.test(prefix) &&
+			/\b(?:use|enter)\s+(?:this|the)\s+code\b/i.test(instructions) &&
+			/\b(?:authenticat\w*|verify|sign[- ]?in|log[- ]?in)\b/i.test(`${prefix} ${instructions}`) &&
+			/\b(?:never|do not|don['’]?t)\s+share\b/i.test(instructions) &&
+			!PROMO_BOUND.test(instructions);
 		const boundSentence =
+			signInInstruction ||
+			verificationInstruction ||
+			portalInstruction ||
 			LOGIN_PHRASE.test(sentence) ||
 			(isSixDigits &&
 				/\b(?:enter|type|use) \d{6} (?:(?:on|in|at) (?:the |your )?(?:sign[- ]?in|log[- ]?in|verification|reset screen)|to (?:finish )?signing in)\b/i.test(
@@ -300,7 +330,12 @@ function detectCode(
 
 		// Evidence AGAINST
 		const before40 = masked.slice(Math.max(0, idx - 40), idx);
-		if (PROMO_BOUND.test(sentence) || (inSubject && PROMO_BOUND.test(subject))) {
+		const context = inSubject ? subject : sentence;
+		if (
+			PROMO_BOUND.test(context) ||
+			((signInInstruction || verificationInstruction || portalInstruction) && promoSubject) ||
+			(!signInInstruction && GENERIC_CODE.test(context))
+		) {
 			score -= 6;
 			hasStrongAgainst = true;
 		}

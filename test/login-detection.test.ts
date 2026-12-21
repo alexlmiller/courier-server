@@ -120,6 +120,68 @@ describe("Contextual login code scoring", () => {
 		);
 	});
 
+	it("shares a labeled portal code across the inbox card and push when instructions follow it", async () => {
+		const from = "auth@portal.example";
+		const headers = [
+			"Authentication-Results: mx.cloudflare.net; dmarc=pass header.from=portal.example",
+			`From: <${from}>`,
+			"Subject: Example Portal - never give anyone this code",
+		];
+		const raw = mimeBytes(
+			headers,
+			"To authenticate with our portal. Code: 482913.\r\nUse this code once. Never share this number.",
+		);
+		const parsed = parseEmail(raw);
+		await runInDurableObject(namedStub(env, "portal-login"), (_instance, state) => {
+			const store = new Store(state.storage, "alex");
+			const triage = runTriage(store, parsed, OWN, [], [], "", undefined, undefined, raw);
+			expect(triage.category).toBe("code");
+			expect(triage.facts).toContainEqual({ kind: "code", value: "482913" });
+			expect(alertReason(store, parsed)).toBe("code");
+		});
+		expect(detectLogin(parsed, { authFrom: null, raw }).code?.tier).toBe("probable");
+	});
+
+	it.each([
+		["Account access", "Use code 482913 to sign in."],
+		["Your verification code", "Your verification code is 482913 to complete checkout."],
+		["Account access", "Enter code 482913 to log in."],
+		["Account access", "Use code 482913\r\nto sign in."],
+		["Use code 482913 to sign in", "Expires in five minutes."],
+		["Account access", "Reference 295761, use code 482913 to sign in."],
+		["Your verification code", "Enter the following code: 482913."],
+	])("binds login instructions to their token in %s / %s", (subject, body) => {
+		const from = "auth@portal.example";
+		const raw = mimeBytes([`From: <${from}>`, `Subject: ${subject}`], body);
+		const parsed = parseEmail(raw);
+		const login = detectLogin(parsed, { authFrom: from, raw });
+		expect(login.code).toMatchObject({ tier: "sure", code: "482913" });
+		expect(keyFacts(parsed, from, login)).toContainEqual({ kind: "code", value: "482913" });
+
+		const unverified = detectLogin(parsed, { authFrom: null, raw });
+		expect(unverified.tier).toBe("probable");
+		expect(keyFacts(parsed, null, unverified)).toEqual([]);
+	});
+
+	it.each([
+		["Portal", "Code: 482913. Never share this number."],
+		["Portal", "Code: 482913. Use this code to redeem."],
+		["Portal", "Code: 482913. Use this code at checkout. Never share it."],
+		["Gift card", "Code: 482913. Use this code to redeem. Never share it."],
+		["Coupon code", "Use code 482913 to sign in."],
+		["Your coupon", "Enter code 482913 to log in."],
+		["Account access", "Enter code 482913 to log in at checkout."],
+		["Your verification code", "Enter the following code: 482913 at checkout."],
+		["Your verification code", "Enter code 482913 to redeem your coupon."],
+		["You just logged in", "Use code 482913 to sign in."],
+		["Meeting PIN", "Enter code 482913 to log in."],
+		["Your verification code", "Enter the following code: see instructions. Reference 482913."],
+	])("keeps non-login numbers out of login actions in %s / %s", (subject, body) => {
+		const from = "auth@portal.example";
+		const raw = mimeBytes([`From: <${from}>`, `Subject: ${subject}`], body);
+		expect(detectLogin(parseEmail(raw), { authFrom: from, raw, senderPrior: 3 }).code).toBeNull();
+	});
+
 	it("rejects promo codes and subscriber counts (zero false positives)", () => {
 		const cases: [string, string, string][] = [
 			["deals@brand.example", "Use code SAVE20 for 20% off this weekend", "Shop now!"],
