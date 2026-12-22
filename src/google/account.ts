@@ -135,7 +135,8 @@ export async function googleAction(store: Store, env: GoogleEnv, action: GoogleA
 					"SELECT id,google_sub FROM cal_account WHERE email=?",
 					email,
 				);
-				if (named && named.google_sub !== subject) throw new Error("unmatched-calendar-account");
+				if (named && (named.google_sub ? named.google_sub !== subject : Boolean(old)))
+					throw new Error("unmatched-calendar-account");
 				if (old) store.run("UPDATE cal_account SET email=? WHERE id=?", email, old.id);
 				const id = saveAccount(store, email, sealed, Date.now());
 				const write = purpose === "calendar-write";
