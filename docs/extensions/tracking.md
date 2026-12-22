@@ -47,9 +47,13 @@ ids per call, `total` only with `calculateTotal`). Read-only:
 
 ## Image
 
-The household installer leaves tracking off. This endpoint requires a separate image host.
+This endpoint requires a separate public image host (`t.<PRIMARY_DOMAIN>`) outside Cloudflare Access.
+In household mode, each mailbox derives its own tracking key from `INSTALL_KEY` and
+`TRACKING_HMAC_KEY` and emits `/o/<accountId>/<token>.<expiry>.<tag>.gif` (signing
+`<accountId>.<token>.<expiry>`). Single-account installations (and pre-household owner links) use
+`/o/<token>.<expiry>.<tag>.gif`.
 
-`https://t.example.org/o/<token>.<expiry>.<tag>.gif`: `GET` and `HEAD` always get `200`, a
+`https://t.example.org/o/<token>.<expiry>.<tag>.gif` (or `/o/<accountId>/<token>.<expiry>.<tag>.gif`): `GET` and `HEAD` always get `200`, a
 43-byte GIF (no body for `HEAD`), `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`,
 whether or not the token is known or still recording; other methods get `405`. `<token>` is 128
 random bits, `<expiry>` is the last recording day (days since the epoch, base 36, 180 days after

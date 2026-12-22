@@ -541,6 +541,11 @@ export class AccountDO extends DurableObject<Env> {
 		}
 		return runtime.active;
 	}
+	// Never fall back to the installation's ACCOUNT_ID for an unbound wake.
+	private async refreshBoundMailbox() {
+		const id = this.env.ALLOWED_ACCOUNT;
+		return !!id && this.refreshMailbox(id);
+	}
 	// A suspended account cannot use configureMailbox. Refresh any already
 	// configured writer immediately to close its open sessions.
 	async suspensionChanged() {
@@ -612,6 +617,14 @@ export class AccountDO extends DurableObject<Env> {
 	async mailboxHealth() {
 		this.requireLive();
 		return readMailboxHealth(this.store, this.ctx.storage.sql.databaseSize);
+	}
+	async monitoringCounts() {
+		this.requireLive();
+		return {
+			health: readMailboxHealth(this.store, this.ctx.storage.sql.databaseSize),
+			forwardProblems: this.forwardProblems(false).length,
+			sentCopyProblems: this.sentCopyProblems().length,
+		};
 	}
 	async mailboxHealthDetail() {
 		this.requireLive();
@@ -797,6 +810,8 @@ export class AccountDO extends DurableObject<Env> {
 
 	private get store(): Store {
 		if (!this.storeCache) {
+			if (household(this.base) && !this.env.ALLOWED_ACCOUNT)
+				throw new Error("Missing mailbox context");
 			this.storeCache = new Store(this.ctx.storage, this.env.ACCOUNT_ID);
 			this.storeCache.policy.shared = this.shared;
 			this.storeCache.policy.requireGoogleAccount = household(this.base);
@@ -2729,7 +2744,7 @@ export class AccountDO extends DurableObject<Env> {
 	}
 
 	override async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
-		if (household(this.base) && !(await this.refreshMailbox(this.env.ACCOUNT_ID))) return;
+		if (household(this.base) && !(await this.refreshBoundMailbox())) return;
 		if (!this.checkSocket(ws)) return;
 		const size =
 			typeof message === "string"
@@ -2978,7 +2993,7 @@ export class AccountDO extends DurableObject<Env> {
 	}
 
 	override async alarm(): Promise<void> {
-		if (household(this.base) && !(await this.refreshMailbox(this.env.ACCOUNT_ID))) return;
+		if (household(this.base) && !(await this.refreshBoundMailbox())) return;
 		const mode = this.mode();
 		if (mode === "replica" || mode === "fenced") return;
 		const store = this.store;
@@ -3100,6 +3115,7 @@ export class AccountDO extends DurableObject<Env> {
 						tracking: {
 							key: this.env.TRACKING_HMAC_KEY,
 							host: trackingHost(this.env),
+							...(household(this.base) ? { accountId: this.env.ACCOUNT_ID } : {}),
 						},
 					}
 				: {}),

@@ -16,7 +16,7 @@ import type { ApnsConfig, ApnsTarget } from "./apns";
 import { deliver, relayConfig } from "./envelope";
 import { cleanLink } from "./links";
 
-import { type AlertReason, levelAllows } from "./policy";
+import { type AlertReason, levelAllows, settingList } from "./policy";
 
 export type AlertKind = AlertReason | "snooze" | "invite" | "other";
 
@@ -575,8 +575,12 @@ export function alertPayload(
 	);
 	if (!row) return null;
 	const signIn = kind === "code" || kind === "link";
-	const quiet = kind === "other" || (recent >= BURST_SIZE && !signIn && kind !== "invite");
 	const from = senderOf(row.parsed, row.from_addr);
+	// Only authenticated sender overrides qualify. Keep normal mail actions and grouping.
+	const timeSensitive =
+		signIn ||
+		(kind === "override" && settingList(store, "alerts.timeSensitiveSenders").includes(from.email));
+	const quiet = kind === "other" || (recent >= BURST_SIZE && !timeSensitive && kind !== "invite");
 	const sender = from.name;
 	const rawSubject = compact(row.subject, MAX_SUBJECT);
 	const subject = rawSubject || "(no subject)";
@@ -659,7 +663,7 @@ export function alertPayload(
 							: kind === "invite"
 								? "INVITATION"
 								: "MAIL",
-				"interruption-level": signIn ? "time-sensitive" : quiet ? "passive" : "active",
+				"interruption-level": timeSensitive ? "time-sensitive" : quiet ? "passive" : "active",
 			},
 			accountId: store.accountId,
 			emailId,

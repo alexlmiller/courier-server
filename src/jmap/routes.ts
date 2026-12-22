@@ -137,6 +137,7 @@ export function session(env: Env, origin: string) {
 						guestHoldSeconds: GUEST_HOLD_MS / 1000,
 						eventAlerts: true,
 						feeds: !!env.FEED_URL_KEY,
+						feedCreationId: true,
 						maxFeeds: MAX_FEEDS,
 						minFeedIntervalMinutes: MIN_INTERVAL_MINUTES,
 						googleSync:

@@ -11,7 +11,7 @@ import { davRoutes } from "./dav/routes";
 import { feedbackRoutes } from "./feedback";
 import { googleRoutes } from "./google/routes";
 import { activityRoutes } from "./household/activity";
-import { healthRoutes } from "./household/health";
+import { healthRoutes, monitoringResponse } from "./household/health";
 import { householdRoutes } from "./household/management";
 import { directory, household } from "./household/model";
 import { selectAccount } from "./household/request";
@@ -58,6 +58,16 @@ export default {
 	// OAuth endpoints and the protected /mcp route are served by the provider; the rest by `app`.
 	fetch: async (req, env, ctx) => {
 		const url = new URL(req.url);
+		// The tracking host serves only the image (src/tracking.ts), never the mail or JMAP API.
+		if (url.hostname === trackingHost(env)) {
+			return trackingFetch(req, env, ctx, async (token, ua, asn, accountId) => {
+				const target = household(env) ? await mailbox(env, accountId ?? env.ACCOUNT_ID) : env;
+				return accountStub(target).recordOpen(token, ua, asn);
+			});
+		}
+		if (url.origin === env.PUBLIC_ORIGIN && url.pathname === "/monitoring/health") {
+			return monitoringResponse(req, env);
+		}
 		if (
 			url.pathname.startsWith("/mcp/") ||
 			(url.pathname === "/mcp" && household(env) && !env.ACCESS_MCP_AUD?.trim())
@@ -75,12 +85,6 @@ export default {
 			if (url.origin === env.CLIENT_ORIGIN) return app.fetch(req, env, ctx);
 		}
 
-		// The tracking host serves only the image (src/tracking.ts), never the mail or JMAP API.
-		if (url.hostname === trackingHost(env)) {
-			return trackingFetch(req, env, ctx, (token, ua, asn) =>
-				accountStub(env).recordOpen(token, ua, asn),
-			);
-		}
 		// When Cloudflare Access Managed OAuth protects `/mcp`, authenticate via Access JWT directly.
 		if (url.pathname === "/mcp" && String(env.ACCESS_MCP_AUD ?? "").trim()) {
 			return handleAccessMcp(req, env);

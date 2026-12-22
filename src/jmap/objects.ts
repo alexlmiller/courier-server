@@ -251,6 +251,7 @@ export function objectSet(def: TypeDef) {
 		const notDestroyed: Record<string, SetError> = resultMap();
 
 		const uniqueTaken = (value: unknown, except?: string) =>
+			value != null &&
 			def.unique !== undefined &&
 			findObjects(store, def.name, def.unique, String(value)).some((o) => o.id !== except);
 

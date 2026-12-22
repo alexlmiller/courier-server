@@ -242,3 +242,11 @@ resends mail or retries forwarding. Refresh to check the result.
 
 **Download support report** exports only the check time, aggregate counts and
 suggested actions. Review it before sharing.
+
+### Automated monitoring
+
+To poll numeric health, replica and backup metrics without adding service tokens to `/admin`,
+protect `https://<PUBLIC_ORIGIN>/monitoring/health` with a dedicated Cloudflare Access application
+and set its audience in `ACCESS_MONITOR_AUD`. `GET /monitoring/health` returns JSON counts and
+backup/replica state for every active mailbox (no mail content, addresses or secrets), or `404`
+when `ACCESS_MONITOR_AUD` is unset.

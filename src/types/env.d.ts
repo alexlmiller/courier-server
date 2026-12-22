@@ -38,6 +38,8 @@ interface __BaseEnv_Env {
 	TRIAGE_AI_MODEL?: string;
 	/** Narrow Cloudflare API token (Access: Service Tokens + Policies Write) for /enroll & revocation. */
 	CF_ACCESS_PROVISION_TOKEN?: string;
+	/** Optional Cloudflare Access audience for read-only GET /monitoring/health probes. */
+	ACCESS_MONITOR_AUD?: string;
 	/** JSON `{ clientId, clientSecret, refreshToken }` for Google Calendar import & two-way sync. */
 	GOOGLE_CALENDAR_OAUTH?: string;
 	/**

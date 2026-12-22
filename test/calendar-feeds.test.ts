@@ -199,6 +199,44 @@ describe("CalendarFeed", () => {
 				.toArray(),
 		);
 
+	it("matches retries by creation ID without duplicating the calendar or exposing the URL", async () => {
+		const object = "feed-replay";
+		const creationId = "new-12345678-1234-1234-1234-123456789abc";
+		const create = { f: { url: FEED, name: "Family", creationId } };
+		const add = async () =>
+			pick(await jmap(object, [["CalendarFeed/set", { accountId: "alex", create }, "s"]]), "s");
+		const first = await add();
+		const id = (first.created as Record<string, { id: string }>).f?.id;
+		expect(id).toBeTruthy();
+		expect((await add()).notCreated).toMatchObject({ f: { type: "alreadyExists" } });
+		const got = pick(await jmap(object, [["CalendarFeed/get", { accountId: "alex" }, "g"]]), "g");
+		expect(got.list).toEqual([expect.objectContaining({ id, creationId, url: null })]);
+	});
+
+	it("allows multiple unkeyed feeds and rejects malformed or noncanonical keys", async () => {
+		const feed = { url: FEED, name: "Calendar" };
+		const create = {
+			a: feed,
+			b: feed,
+			c: { ...feed, creationId: null },
+			d: { ...feed, creationId: null },
+			invalid: { ...feed, creationId: "bad" },
+			uppercase: { ...feed, creationId: "new-12345678-1234-1234-1234-123456789ABC" },
+		};
+		const set = pick(
+			await jmap("feed-optional-key", [["CalendarFeed/set", { accountId: "alex", create }, "s"]]),
+			"s",
+		);
+		expect(Object.keys(set.created as Record<string, unknown>).sort()).toEqual([
+			"a",
+			"b",
+			"c",
+			"d",
+		]);
+		const bad = { type: "invalidProperties", properties: ["creationId"] };
+		expect(set.notCreated).toMatchObject({ invalid: bad, uppercase: bad });
+	});
+
 	it("stores the URL sealed, fills a read-only calendar and follows the feed", async () => {
 		const object = "feed-flow";
 		const made = await jmap(object, [
