@@ -4,9 +4,20 @@ import { avatar, sender } from "./reader.js";
 import type { Email, Identity } from "./types.js";
 import { button, dateLabel, el } from "./ui.js";
 
-type Open = { submissionId: string; at: string; source: string; device?: string };
+type Open = {
+	submissionId: string;
+	at: string;
+	source: string;
+	device?: string;
+};
 type Submission = { id: string; emailId: string; sentEmailId?: string };
-type Item = { subject: string | undefined; at: string; detail: string };
+type Item = {
+	subject: string | undefined;
+	at: string;
+	detail: string;
+	emailId?: string | undefined;
+	threadId?: string | undefined;
+};
 
 async function opens(client: Client): Promise<Item[]> {
 	const { ids } = await client.call<{ ids: string[] }>("TrackingEvent/query", {
@@ -14,7 +25,9 @@ async function opens(client: Client): Promise<Item[]> {
 		limit: 100,
 	});
 	if (!ids.length) return [];
-	const { list } = await client.call<{ list: Open[] }>("TrackingEvent/get", { ids });
+	const { list } = await client.call<{ list: Open[] }>("TrackingEvent/get", {
+		ids,
+	});
 	const events = list.filter((e) => e.source === "client" || e.source === "proxy").slice(0, 15);
 	if (!events.length) return [];
 	const sent = await client.call<{ list: Submission[] }>("EmailSubmission/get", {
@@ -22,35 +35,52 @@ async function opens(client: Client): Promise<Item[]> {
 		properties: ["id", "emailId", ...(client.has("outbound") ? ["sentEmailId"] : [])],
 	});
 	const copies = new Map(sent.list.map((s) => [s.id, s.sentEmailId ?? s.emailId]));
-	const mail = await client.call<{ list: Pick<Email, "id" | "subject">[] }>("Email/get", {
+	const mail = await client.call<{
+		list: Pick<Email, "id" | "threadId" | "subject">[];
+	}>("Email/get", {
 		ids: [...new Set(copies.values())],
-		properties: ["id", "subject"],
+		properties: ["id", "threadId", "subject"],
 	});
-	const subjects = new Map(mail.list.map((e) => [e.id, e.subject]));
-	return events.map((e) => ({
-		subject: subjects.get(copies.get(e.submissionId) ?? ""),
-		at: e.at,
-		detail: e.source === "proxy" ? "Image proxy" : e.device ? `Mail app · ${e.device}` : "Mail app",
-	}));
+	const byId = new Map(mail.list.map((e) => [e.id, e]));
+	return events.map((e) => {
+		const copy = byId.get(copies.get(e.submissionId) ?? "");
+		return {
+			subject: copy?.subject,
+			emailId: copy?.id,
+			threadId: copy?.threadId,
+			at: e.at,
+			detail:
+				e.source === "proxy" ? "Image proxy" : e.device ? `Mail app · ${e.device}` : "Mail app",
+		};
+	});
 }
 
 async function recent(client: Client, address: string): Promise<Item[]> {
 	const { ids } = await client.call<{ ids: string[] }>("Email/query", {
-		filter: { operator: "OR", conditions: [{ from: address }, { to: address }, { cc: address }] },
+		filter: {
+			operator: "OR",
+			conditions: [{ from: address }, { to: address }, { cc: address }],
+		},
 		collapseThreads: true,
 		limit: 15,
 	});
 	if (!ids.length) return [];
 	const { list } = await client.call<{ list: Email[] }>("Email/get", {
 		ids,
-		properties: ["id", "subject", "from", "to", "cc", "receivedAt"],
+		properties: ["id", "threadId", "subject", "from", "to", "cc", "receivedAt"],
 	});
 	// The server's address searches can match prefixes. Only show exact correspondents.
 	return list
 		.filter((e) =>
 			[e.from, e.to, e.cc].some((group) => group?.some((a) => a.email?.toLowerCase() === address)),
 		)
-		.map((e) => ({ subject: e.subject, at: e.receivedAt, detail: sender(e.from?.[0]) }));
+		.map((e) => ({
+			subject: e.subject,
+			emailId: e.id,
+			threadId: e.threadId,
+			at: e.receivedAt,
+			detail: sender(e.from?.[0]),
+		}));
 }
 
 export function panel(
@@ -59,6 +89,7 @@ export function panel(
 	senders: Identity[],
 	close: () => void,
 	search: (query: string) => void,
+	openThread?: (emailId: string, threadId: string) => void,
 ): HTMLElement {
 	const title = row ? "Contact" : "Recent opens";
 	const view = el(
@@ -115,10 +146,14 @@ export function panel(
 		.then((items) => {
 			results.replaceChildren();
 			if (!items.length) results.append(row ? "No recent mail" : "No recent possible opens");
-			for (const { subject, at, detail } of items) {
-				const item = subject
-					? button(subject, () => find("subject", subject))
-					: el("div", "", row ? "(no subject)" : "Tracked message");
+			for (const { subject, at, detail, emailId, threadId } of items) {
+				const label = subject || (row ? "(no subject)" : "Tracked message");
+				const item =
+					emailId && threadId && openThread
+						? button(label, () => openThread(emailId, threadId))
+						: subject
+							? button(subject, () => find("subject", subject))
+							: el("div", "", label);
 				item.append(el("small", "", el("span", "cut", detail), dateLabel(at)));
 				results.append(item);
 			}

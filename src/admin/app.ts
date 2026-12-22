@@ -163,7 +163,7 @@ body:has(.scrim){overflow:hidden}
 export const ADMIN_JS = String.raw`"use strict";
 ${B64URL}
 const app = document.getElementById("app");
-let S = null, C = null, A = null, M = null, MAIL = null, err = "", notice = "", sheet = null, preview = null, splitPreview = null, splitDraft = null;
+let S = null, C = null, A = null, M = null, MAIL = null, SPAM_RULES = [], FEEDS = [], HEALTH = null, EPOCHS = null, err = "", notice = "", sheet = null, preview = null, splitPreview = null, splitDraft = null, vacationDraft = null;
 
 const ICONS = {
 	connections: '<path d="M6 9.5l4-4M5.5 6L4 6a3.5 3.5 0 0 0 0 7h3l2-2M10.5 10H12a3.5 3.5 0 0 0 0-7H9L7 5"/>',
@@ -178,11 +178,11 @@ const ICONS = {
 	back: '<path d="M10 3L5 8l5 5"/>',
 };
 function sections() {
-	const list = [["home", "Home", []], ["mail", "Mail", [["addresses", "Addresses"], ["sorting", "Sorting"]]],
+	const list = [["home", "Home", []], ["mail", "Mail", [["addresses", "Addresses"], ["sorting", "Sorting"], ["spam-alerts", "Spam & alerts"], ["vacation", "Vacation"]]],
 		["calendar", "Calendar", [["calendars", "Calendars"], ["accounts", "Google accounts"], ["sync", "Sync rules"]]],
-		["access", "Security", [["sign-ins", "Sign-ins"], ["agents", "Agents"]]]];
-	if (S.household) list.push(["apps", "Apps", []]);
-	else list.push(["system", "System", [["secrets", "Secrets"]]]);
+		["access", "Security", [["sign-ins", "Sign-ins"], ["agents", "Agents"]]],
+		["apps", "Apps", []]];
+	if (!S.household) list.push(["system", "System", [["secrets", "Secrets"], ["health", "Health & backups"]]]);
 	return list;
 }
 // Where each client takes the MCP address. "key" snippets authenticate with an agent key.
@@ -259,7 +259,24 @@ async function jmap(name, args) {
 }
 async function load() {
 	const prev = A;
-	[S, C, A, M, MAIL] = await Promise.all([call("GET", "/admin/api/state"), call("GET", "/admin/api/calendar"), call("GET", "/admin/api/agents"), call("GET", "/admin/api/sorting"), call("GET", "/admin/api/mail")]);
+	const [s, c, a, m, mail, spamRes, feedsRes] = await Promise.all([
+		call("GET", "/admin/api/state"),
+		call("GET", "/admin/api/calendar"),
+		call("GET", "/admin/api/agents"),
+		call("GET", "/admin/api/sorting"),
+		call("GET", "/admin/api/mail"),
+		jmap("SpamRule/get", { ids: null }).catch(() => ({ list: [] })),
+		jmap("CalendarFeed/get", { ids: null }).catch(() => ({ list: [] })),
+	]);
+	S = s; C = c; A = a; M = m; MAIL = mail;
+	SPAM_RULES = spamRes?.list || [];
+	FEEDS = feedsRes?.list || [];
+	if (!S.household) {
+		[HEALTH, EPOCHS] = await Promise.all([
+			call("GET", "/admin/api/health").catch(() => null),
+			call("GET", "/admin/api/recovery/epochs").catch(() => null),
+		]);
+	}
 	A.client = prev ? prev.client : "claude"; A.mode = prev ? prev.mode : "sign-in";
 	render();
 }
@@ -323,12 +340,13 @@ function problems() {
 		for (const s of MAIL.servers) if (!s.hasPassword && s.addressesCount > 0) out.push(["mail", s.name + ": password needed", "#mail/addresses"]);
 		for (const e of MAIL.envServers) if (e.error && e.addressesCount > 0) out.push(["mail", e.name + ": " + e.error, "#mail/addresses"]);
 	}
-	if (M.unknownForwards) out.push(["mail", "Review unconfirmed forwards", "#mail/sorting"]);
+	if (M.unknownForwards) out.push(["mail", "Review unconfirmed forwards (" + M.unknownForwards + ")", "#mail/spam-alerts"]);
 	if (C.conflicts.length) out.push(["calendar", "Review Google calendar conflicts", "#calendar/calendars"]);
 	for (const a of C.accounts) if (a.state === "reconnect") out.push(["calendar", "Reconnect " + a.email, "#calendar/accounts"]);
 	for (const r of C.rules) if (r.lastError) out.push(["calendar", r.sourceName + " to " + r.destName + ": " + r.lastError, "#calendar/sync/" + r.id]);
 	for (const m of C.mirrors) if (m.lastError) out.push(["calendar", m.name + ": " + m.lastError, "#calendar/calendars"]);
 	if (!S.passkeys.length) out.push(["access", S.household ? "Add a passkey to approve changes" : "No passkey", "#access/sign-ins"]);
+	if (!S.household && HEALTH?.mailboxes?.[0]?.deadJobs) out.push(["system", HEALTH.mailboxes[0].deadJobs + " dead background jobs", "#system/health"]);
 	return out;
 }
 
@@ -661,6 +679,41 @@ function sortingRules(d) {
 	];
 }
 
+async function saveSetting(key, settingId, value) {
+	if (settingId) {
+		await jmap("Setting/set", { update: { [settingId]: { value } } });
+		return settingId;
+	}
+	const q = await jmap("Setting/query", { filter: { key } });
+	if (q.ids && q.ids.length) {
+		await jmap("Setting/set", { update: { [q.ids[0]]: { value } } });
+		return q.ids[0];
+	}
+	const res = await jmap("Setting/set", { create: { s: { key, value } } });
+	return res.created?.s?.id || null;
+}
+
+function isoToLocalInput(iso) {
+	if (!iso) return "";
+	const d = new Date(iso);
+	if (Number.isNaN(d.getTime())) return "";
+	const pad = (n) => String(n).padStart(2, "0");
+	return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + "T" + pad(d.getHours()) + ":" + pad(d.getMinutes());
+}
+function localInputToIso(val) {
+	if (!val) return null;
+	const d = new Date(val);
+	if (Number.isNaN(d.getTime())) return null;
+	return d.toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+function oauthAgeDays(a) {
+	const ref = a.lastOkAt || a.createdAt;
+	if (!ref) return null;
+	const ms = Date.parse(ref);
+	if (Number.isNaN(ms)) return null;
+	return Math.max(0, Math.floor((Date.now() - ms) / 86400000));
+}
+
 function splitView(s) {
 	if (!splitDraft || splitDraft.id !== s.id) {
 		splitDraft = JSON.parse(JSON.stringify(s));
@@ -668,6 +721,7 @@ function splitView(s) {
 	}
 	const conflict = splitDraftState !== M.settingState;
 	const d = splitDraft;
+	const markDirty = () => { dirty = true; clearSplitPreview(); };
 	const fl = (label, ...ctl) => h("div", { class: "fl" }, h("span", { class: "lb" }, label), ctl);
 	const merged = () => M.splits.map((x) => x.id === d.id ? d : x);
 	const pres = [["tab", "Tab"], ["stack", "Stack"], ["list", "List"], ["hidden", "Hidden"]];
@@ -678,34 +732,35 @@ function splitView(s) {
 		actions: [
 			previewControls(merged),
 			undoSplitButton(),
-			conflict && btn("Reload settings", () => { splitDraft = null; clearSplitPreview(); err = ""; render(); }),
+			conflict && btn("Reload settings", () => { splitDraft = null; dirty = false; clearSplitPreview(); err = ""; render(); }),
 
 			btn("Save", () => validConditions() && act(async () => {
 				if (d.overrides && !d.overrides.always && !d.overrides.never) delete d.overrides;
 				await saveSplits(merged(), splitDraftState);
 				splitDraft = null;
+				dirty = false;
 				notice = "Saved " + d.name;
 			}), "pri", conflict),
 		],
 		body: [
 			conflict && h("p", { class: "err" }, "Settings changed elsewhere. Copy your edits before reloading."),
-			fl("Enabled", tg(d.enabled !== false, "Enable this split", () => { d.enabled = d.enabled === false; render(); })),
-			fl("Name", h("input", { class: "c1", value: d.name, maxlength: "80", "aria-label": "Split name", oninput: (e) => { d.name = e.target.value; } })),
-			isCat ? sortingRules(d) : ruleEditor(d),
-			isCat && fl("What goes here", h("textarea", { class: "c1", value: d.description || "", maxlength: "600", placeholder: "Describe in plain English what emails belong in this split", "aria-label": "What goes here", oninput: (e) => { d.description = e.target.value; } })),
-			isCat && fl("Keep out", h("textarea", { class: "c1", value: d.exclude || "", maxlength: "400", placeholder: "Optional: what should stay out of this split", "aria-label": "Keep out", oninput: (e) => { d.exclude = e.target.value; } })),
+			fl("Enabled", tg(d.enabled !== false, "Enable this split", () => { d.enabled = d.enabled === false; markDirty(); render(); })),
+			fl("Name", h("input", { class: "c1", value: d.name, maxlength: "80", "aria-label": "Split name", oninput: (e) => { d.name = e.target.value; markDirty(); } })),
+			isCat ? sortingRules(d) : ruleEditor(d, markDirty),
+			isCat && fl("What goes here", h("textarea", { class: "c1", value: d.description || "", maxlength: "600", placeholder: "Describe in plain English what emails belong in this split", "aria-label": "What goes here", oninput: (e) => { d.description = e.target.value; markDirty(); } })),
+			isCat && fl("Keep out", h("textarea", { class: "c1", value: d.exclude || "", maxlength: "400", placeholder: "Optional: what should stay out of this split", "aria-label": "Keep out", oninput: (e) => { d.exclude = e.target.value; markDirty(); } })),
 			isCat && h("div", { class: "sh" }, "Priority and protection"),
-			isCat && fl("Default importance", seg([["normal", "Normal"], ["low", "Low"]], d.defaultImportance || "normal", (v) => { d.defaultImportance = v; render(); }, "Default importance")),
-			isCat && fl("Promote urgent", tg(d.allowActionRequired !== false, "Promote action-required emails to Important", () => { d.allowActionRequired = !(d.allowActionRequired !== false); render(); }), h("small", {}, "Action-required mail can surface in Important")),
-			isCat && fl("Protect routing", tg(d.protectFromRouting !== false, "Protect from auto-routing", () => { d.protectFromRouting = !(d.protectFromRouting !== false); render(); }), h("small", {}, "Never auto-forward or auto-dispose")),
+			isCat && fl("Default importance", seg([["normal", "Normal"], ["low", "Low"]], d.defaultImportance || "normal", (v) => { d.defaultImportance = v; markDirty(); render(); }, "Default importance")),
+			isCat && fl("Promote urgent", tg(d.allowActionRequired !== false, "Promote action-required emails to Important", () => { d.allowActionRequired = !(d.allowActionRequired !== false); markDirty(); render(); }), h("small", {}, "Action-required mail can surface in Important")),
+			isCat && fl("Protect routing", tg(d.protectFromRouting !== false, "Protect from auto-routing", () => { d.protectFromRouting = !(d.protectFromRouting !== false); markDirty(); render(); }), h("small", {}, "Never auto-forward or auto-dispose")),
 			h("div", { class: "sh" }, "Display"),
-			isCat && fl("Exclusive", tg(d.onlyHere, "Prefer over nonexclusive matches", () => { d.onlyHere = !d.onlyHere; render(); }), h("small", {}, "Hide other nonexclusive category matches")),
-			fl("Mac", seg(pres, d.mac, (v) => { d.mac = v; render(); }, "Mac presentation")),
-			fl("iPhone", seg(pres, d.iPhone, (v) => { d.iPhone = v; render(); }, "iPhone presentation")),
+			isCat && fl("Exclusive", tg(d.onlyHere, "Prefer over nonexclusive matches", () => { d.onlyHere = !d.onlyHere; markDirty(); render(); }), h("small", {}, "Hide other nonexclusive category matches")),
+			fl("Mac", seg(pres, d.mac, (v) => { d.mac = v; markDirty(); render(); }, "Mac presentation")),
+			fl("iPhone", seg(pres, d.iPhone, (v) => { d.iPhone = v; markDirty(); render(); }, "iPhone presentation")),
 			isCat && h("details", { class: "ov" },
 				h("summary", {}, "Advanced display rule"),
 				h("p", { class: "m" }, "Controls which threads appear here. Keep the category mapping to see mail sorted into this split."),
-				ruleEditor(d, undefined, true)),
+				ruleEditor(d, markDirty, true)),
 			isCat && [
 				h("div", { class: "sh", style: { display: "flex", alignItems: "center", justifyContent: "space-between" } },
 					"Rollups",
@@ -713,21 +768,23 @@ function splitView(s) {
 				(d.rollups || []).length === 0 ? h("div", { class: "r m" }, "No rollups") : (d.rollups || []).map((r, idx) => h("div", { class: "r" },
 					h("span", { class: "c1 cut" }, h("b", {}, r.name), r.groupLabel ? [" ", h("small", {}, r.groupLabel)] : null,
 						h("div", { class: "m cut" }, r.description || r.rule || "")),
-					btn("Up", () => { d.rollups.splice(idx - 1, 0, d.rollups.splice(idx, 1)[0]); render(); }, "sm", idx === 0),
-					btn("Down", () => { d.rollups.splice(idx + 1, 0, d.rollups.splice(idx, 1)[0]); render(); }, "sm", idx === d.rollups.length - 1),
+					btn("Up", () => { d.rollups.splice(idx - 1, 0, d.rollups.splice(idx, 1)[0]); markDirty(); render(); }, "sm", idx === 0),
+					btn("Down", () => { d.rollups.splice(idx + 1, 0, d.rollups.splice(idx, 1)[0]); markDirty(); render(); }, "sm", idx === d.rollups.length - 1),
 					btn("Duplicate", () => {
 						d.rollups.splice(idx + 1, 0, { ...r, id: splitSlug(r.name, d.rollups), name: r.name.slice(0, 75) + " copy" });
+						markDirty();
 						render();
 					}, "sm", d.rollups.length >= 25),
-					tg(!!r.enabled, "Enable " + r.name, () => { r.enabled = !r.enabled; render(); }),
+					tg(!!r.enabled, "Enable " + r.name, () => { r.enabled = !r.enabled; markDirty(); render(); }),
 					btn("Edit", () => { sheet = { kind: "rollup", index: idx, id: r.id, name: r.name, groupLabel: r.groupLabel || "", description: r.description || "", rule: r.rule || "", enabled: !!r.enabled }; render(); }, "sm"),
-					btn("Remove", () => { d.rollups.splice(idx, 1); render(); }, "sm"))),
+					btn("Remove", () => { d.rollups.splice(idx, 1); markDirty(); render(); }, "sm"))),
 			],
 			d.id !== "important" && h("div", { class: "r" },
 				armed("Delete split", "Delete " + d.name + " now", async () => {
 					const next = M.splits.filter((x) => x.id !== d.id);
 					await saveSplits(next, splitDraftState);
 					splitDraft = null;
+					dirty = false;
 					go("#mail/sorting");
 				})),
 			previewBlock(merged()),
@@ -794,20 +851,21 @@ function appsView() {
 			h("section", { class: "app-connect panel" },
 				h("div", { class: "connect-copy" },
 					h("h2", {}, "Connect to this server"),
-					!S.devices && (S.operator
+					!S.devices && (S.household ? (S.operator
 						? h("p", {}, "Finish device enrollment setup in ", integrations(), ". Check the device policy and Access provisioning token.")
-						: h("p", {}, "Ask a server admin to enable device enrollment.")),
+						: h("p", {}, "Ask a server admin to enable device enrollment."))
+						: h("p", {}, "Scan the code on iPhone or enter this address in Courier to connect.")),
 					S.devices && h("p", {}, "In Courier, scan the code on iPhone or enter this address on either device."),
 					h("div", { class: "server-address" }, h("code", {}, url), copyBtn(url, "server address")),
 					S.devices && h("p", { class: "cut" }, "Check the hostname and sign in through Access as ", h("b", {}, S.who), ". Then choose Allow with passkey."),
-					S.devices && !S.passkeys.length && h("p", {}, "Add a passkey here or during sign-in."),
-					S.devices && !S.passkeys.length && passkeyForm(),
+					(S.devices || !S.household) && !S.passkeys.length && h("p", {}, "Add a passkey here or during sign-in."),
+					(S.devices || !S.household) && !S.passkeys.length && passkeyForm(),
 					S.shared && h("p", {}, "Your ", h("a", { href: "/admin/activity/" }, "shared inboxes"), " appear automatically."),
 					h("details", { class: "app-tips", open: !!document.querySelector(".app-tips[open]") },
 						h("summary", {}, S.shared ? "Notifications and shared inboxes" : "Notifications"),
 						h("p", {}, "Relay and shared inbox alerts start off. Turn them on per mailbox in Settings → Notifications."),
 						S.shared && h("p", {}, "Each shared inbox appears as one split. Customize it in Settings → Splits → Shared inboxes."))),
-				S.devices && url.startsWith("https://") && h("img", { src: "/admin/server-qr.svg", width: 195, height: 195, alt: "Scan this server address with Courier on iPhone" })),
+				(S.devices || !S.household) && url.startsWith("https://") && h("img", { src: "/admin/server-qr.svg", width: 195, height: 195, alt: "Scan this server address with Courier on iPhone" })),
 			h("p", { class: "intro" }, "Both builds sync directly with your server. Requires iOS 26+ or macOS 26+."),
 			h("section", { class: "build panel" },
 				h("h2", {}, "TestFlight"),
@@ -850,7 +908,7 @@ const VIEWS = {
 		const group = (type, title, ...items) => h("section", { class: "panel shortcut" },
 			h("h2", {}, h("span", { class: "tile " + type }, icon(type)), title), items);
 		return { title: "My account",
-			actions: S.household && [
+			actions: [
 				h("a", { class: "btn", href: "#apps" }, icon("apps"), "Get the apps"),
 				h("a", { class: "btn pri", href: "/webmail/" }, icon("mail"), "Open mail")],
 			body: [
@@ -858,9 +916,10 @@ const VIEWS = {
 					bad.map((b) => h("a", { href: b[2] }, b[1], icon("next")))),
 				h("div", { class: "overview" },
 					group("mail", "Mail",
-						item("#mail/addresses", "Sending addresses", MAIL.sendAs.length),
+						item("#mail/addresses", "Sending addresses & signatures", MAIL.sendAs.length),
 						item("#mail/sorting", "Splits", M.splits.filter((s) => s.enabled !== false).length + " enabled"),
-						item("#mail/addresses", "SMTP servers", MAIL.servers.length + MAIL.envServers.length)),
+						item("#mail/spam-alerts", "Spam & alerts", SPAM_RULES.length + " rules"),
+						item("#mail/vacation", "Vacation responder", MAIL.vacation?.isEnabled ? "On" : "Off")),
 					group("calendar", "Calendar",
 						item("#calendar/calendars", "Calendars", C.calendars.length),
 						item("#calendar/accounts", "Google accounts", C.accounts.length + (C.legacyAccount ? 1 : 0)),
@@ -869,9 +928,9 @@ const VIEWS = {
 						item("#access/sign-ins", "Passkeys", S.passkeys.length),
 						item("#access/sign-ins", "Devices", deviceCount),
 						item("#access/agents", "Agents", A.signIn === "off" ? "Not installed" : agents)),
-					S.household && group("connections", "Connections",
+					group("connections", "Connections",
 						item("/admin/google/", "Google", "Gmail and Calendar"),
-						item("/admin/account/", "App permissions", "Passwords and keys"),
+						S.household ? item("/admin/account/", "App permissions", "Passwords and keys") : item("#system/health", "Health & backups", HEALTH?.mailboxes?.[0]?.deadJobs ? HEALTH.mailboxes[0].deadJobs + " dead jobs" : "Healthy"),
 						S.shared ? item("/admin/activity/", "Shared activity", "View changes") : item("#apps", "Courier apps", "iPhone and Mac"))),
 			] };
 	},
@@ -931,8 +990,26 @@ const VIEWS = {
 				MAIL.sendAs.map((addr, idx) => {
 					const cur = MAIL.smtpRoutes[addr] || "";
 					const opts = serverChoices(cur);
+					const ident = (MAIL.identities || []).find((i) => i.email.toLowerCase() === addr.toLowerCase());
+					const hasSig = !!(ident && (ident.textSignature || ident.htmlSignature));
 					return h("div", { class: "r" },
-						h("span", { class: "c1 cut" }, h("b", { class: "mono" }, addr), idx === 0 && [" ", h("span", { class: "tag hi" }, "Primary")]),
+						h("span", { class: "c1 cut" },
+							h("b", { class: "mono" }, addr),
+							idx === 0 && [" ", h("span", { class: "tag hi" }, "Primary")],
+							hasSig && [" ", h("span", { class: "tag" }, "Signature")],
+							ident?.name && h("small", {}, ident.name)),
+						btn("Signature", () => {
+							sheet = {
+								kind: "signature",
+								id: ident?.id || null,
+								email: addr,
+								name: ident?.name || "",
+								textSignature: ident?.textSignature || "",
+								htmlSignature: ident?.htmlSignature || "",
+							};
+							render();
+							document.querySelector(".sheet input")?.focus();
+						}, "sm"),
 						(!S.household || S.emailBound || opts.length > 1) && h("select", { "aria-label": "Sending server for " + addr, onchange: (e) => setRoute(addr, e.target.value) },
 							opts.map(([v, label]) => h("option", { value: v, selected: v === cur }, label))),
 						idx > 0 && btn("Primary", () => makePrimary(addr), "sm"),
@@ -992,7 +1069,9 @@ const VIEWS = {
 				btn("New split", () => { sheet = { kind: "newSplit", name: "", description: "", exclude: "" }; render(); const inp = document.querySelector(".sheet input"); if (inp) inp.focus(); }, "pri", M.splits.length >= 25),
 			],
 			body: [
-				M.unknownForwards > 0 && h("div", { class: "sh" }, "Unconfirmed forwards (" + M.unknownForwards + ")"),
+				M.unknownForwards > 0 && h("div", { class: "sh", style: { display: "flex", alignItems: "center", justifyContent: "space-between" } },
+					"Unconfirmed forwards (" + M.unknownForwards + ")",
+					armed("Dismiss all", "Dismiss all " + M.unknownForwards + " forwards", () => call("POST", "/admin/api/forwards/dismiss", { all: true }))),
 				M.unknownForwards > 0 && h("p", { class: "m" }, "Check the destination before sending again."),
 				M.forwards.map((f) => h("div", {class:"r"},
 					h("div", {class:"c1"}, h("b",{},f.subject || "(no subject)"),
@@ -1028,6 +1107,17 @@ const VIEWS = {
 					h("span", { class: "c1" }),
 					h("small", {}, M.dailyBudgetUsed + " decision attempts today · " + M.splitsVersion)),
 				domainExclusions(),
+				h("div", { class: "fl" },
+					h("span", { class: "lb" }, "Marketing digest"),
+					(() => {
+						const sel = h("select", { "aria-label": "Marketing digest UTC hour" },
+							Array.from({ length: 24 }, (_, hr) => h("option", { value: String(hr), selected: hr === (M.digestHourUtc ?? 15) },
+								String(hr).padStart(2, "0") + ":00 UTC")));
+						return [sel, btn("Save hour", () => act(async () => {
+							await saveSetting("triage.marketingDigestHourUtc", M.digestHourSettingId, Number(sel.value));
+							notice = "Updated marketing digest hour";
+						}), "sm")];
+					})()),
 				M.aiAvailable && h("div", { class: "r" },
 					h("div", { class: "c1" }, "Hosted processing",
 						h("div", { class: "m" }, "Allow Workers AI to process eligible addresses, subjects, message excerpts and past corrections for sorting, previews, embeddings and digests. Exclusions cover participants and their subdomains.")),
@@ -1051,30 +1141,278 @@ const VIEWS = {
 		};
 	},
 
-	"calendar/calendars": () => ({
-		actions: [btn("New calendar", () => { sheet = { kind: "cal", name: "", color: COLORS[8][2] }; render(); document.querySelector(".sheet input").focus(); }),
-			S.household && (!C.connectEnabled || !C.accounts.some((a) => a.state === "ok"))
-				? h("a", { class: "btn pri", href: "/admin/google/" }, "Link Google")
-				: btn("Add Google calendar", () => openAdd(), "pri", !C.accounts.length)],
-		body: [C.conflicts.map((f) => h("div",{class:"r"},
-			h("div",{class:"c1"},calName(f.calendar), h("div",{},f.edited ? "Google version kept over local edit" : "Google version restored after local deletion"),
-				h("small",{}, f.uid + " · " + new Date(f.at).toLocaleString())),
-			f.edited ? h("a",{class:"btn sm",href:"/admin/api/calendar-conflicts/"+encodeURIComponent(f.id)},"Download local edit") : null,
-			armed("Dismiss","Remove recovery record",()=>call("DELETE","/admin/api/calendar-conflicts/"+encodeURIComponent(f.id))))),
-		!C.calendars.length && hint("Create a calendar here or link one from Google."),
-		C.calendars.map((c) => {
-			const a = account(c.accountId);
-			const canSync = !S.household || (C.connectEnabled && a && a.state === "ok" && c.mode !== "import-only");
-			const kind = c.kind === "feed" ? "Outside" : c.kind === "server" ? "Courier" : (a ? a.email : "Google") + " · " + MODES[c.mode];
-			return h("div", { class: "r" }, sw(c.color), h("span", { class: "c1 cut" }, h("b", {}, c.name), " ", h("small", {}, kind)),
-				c.kind === "google" && (c.lastError ? st(c.lastError, true) : st(c.mode === "import-only" ? "Imported" : "Synced " + ago(c.lastSyncAt), "ok")),
-				c.kind === "google" && canSync && c.mode !== "import-only" && h("div", { class: "seg" }, [["read-only", "View only"], ["two-way", "Two-way"]].map(([m, text]) =>
-					h("button", { class: m === c.mode ? "on" : "", "aria-pressed": String(m === c.mode), onclick: () => m !== c.mode && act(() =>
-						call("POST", "/admin/api/google-calendar", { googleCalendarId: c.googleCalendarId, accountId: c.accountId, calendarSlug: c.slug, name: c.name, mode: m })) }, text))),
-				c.kind === "google" && canSync && btn("Sync now", () => act(() => jmap("GoogleCalendarSync/set", { update: { [c.id]: { resync: true } } })), "sm"),
-				c.kind === "google" && armed("Unlink", "Unlink, keep events", () => jmap("GoogleCalendarSync/set", { destroy: [c.id] })));
-		})],
-	}),
+	"mail/spam-alerts": () => {
+		const spamSender = h("input", { class: "c1 mono", placeholder: "sender@example.org or @domain.com", "aria-label": "Spam rule sender" });
+		const spamVerdict = h("select", { "aria-label": "Spam verdict" },
+			h("option", { value: "junk" }, "Block (Junk)"),
+			h("option", { value: "notjunk" }, "Allow (Never junk)"));
+		const retentionInput = h("input", { type: "number", min: "0", max: "3650", value: String(MAIL.spamRetentionDays ?? 30), style: { width: "110px" }, "aria-label": "Junk retention days" });
+		const alertSender = h("input", { class: "c1 mono", placeholder: "vip@example.org or @domain.com", "aria-label": "Alert override sender" });
+		const alertMode = h("select", { "aria-label": "Alert override mode" },
+			h("option", { value: "alert" }, "VIP (Always alert)"),
+			h("option", { value: "quiet" }, "Muted (No alert)"));
+		const overrides = Object.entries(MAIL.senderOverrides || {}).sort(([a], [b]) => a.localeCompare(b));
+		const rules = MAIL.routingRules || [];
+		const openRoutingRule = (rule, idx) => {
+			sheet = rule
+				? {
+						kind: "routingRule",
+						index: idx,
+						id: rule.id,
+						name: rule.name,
+						enabled: rule.enabled !== false,
+						from: (rule.from || []).join(", "),
+						to: (rule.to || []).join(", "),
+						excludeFrom: (rule.excludeFrom || []).join(", "),
+						categories: (rule.categories || []).join(", "),
+						onlyNewsletters: rule.onlyNewsletters !== false,
+						forwardTo: rule.forwardTo || "",
+						dispose: rule.dispose || "keep",
+					}
+				: {
+						kind: "routingRule",
+						index: -1,
+						id: "",
+						name: "",
+						enabled: true,
+						from: "",
+						to: "",
+						excludeFrom: "",
+						categories: "newsletter",
+						onlyNewsletters: true,
+						forwardTo: "",
+						dispose: "keep",
+					};
+			render();
+			document.querySelector(".sheet input")?.focus();
+		};
+		return {
+			actions: [btn("New routing rule", () => openRoutingRule(null, -1), "pri")],
+			body: [
+				h("div", { class: "sh" }, "Spam filtering"),
+				h("div", { class: "fl" },
+					h("span", { class: "lb" }, "Hybrid spam filter"),
+					tg(MAIL.hybridSpam !== false, "Enable hybrid spam filter", () => act(async () => {
+						await saveSetting("server.hybridSpam", MAIL.hybridSpamSettingId, MAIL.hybridSpam === false);
+						notice = MAIL.hybridSpam === false ? "Hybrid spam filter enabled" : "Hybrid spam filter disabled";
+					})),
+					h("small", {}, "Combines local mailbox learning with structural spam signals.")),
+				h("div", { class: "fl" },
+					h("span", { class: "lb" }, "Junk retention"),
+					retentionInput,
+					h("small", {}, "days (0 keeps Junk forever)"),
+					btn("Save", () => act(async () => {
+						const days = Math.max(0, Math.min(3650, Math.floor(Number(retentionInput.value))));
+						await saveSetting("spam.retentionDays", MAIL.spamRetentionSettingId, days);
+						notice = days === 0 ? "Junk auto-delete turned off" : "Junk deleted after " + days + " days";
+					}), "sm")),
+				h("div", { class: "sh" }, "Allow & block list"),
+				h("div", { class: "r" },
+					spamSender,
+					spamVerdict,
+					btn("Add rule", () => act(async () => {
+						const sender = spamSender.value.trim().toLowerCase();
+						if (!sender) throw new Error("Enter an email address or @domain");
+						await jmap("SpamRule/set", { create: { r: { sender, verdict: spamVerdict.value } } });
+						notice = "Saved rule for " + sender;
+					}), "sm pri")),
+				SPAM_RULES.length === 0 && h("div", { class: "r m" }, "No custom allow or block rules yet."),
+				SPAM_RULES.map((r) => h("div", { class: "r" },
+					h("span", { class: "c1 cut mono" }, r.sender),
+					h("span", { class: "tag" + (r.verdict === "notjunk" ? " hi" : " chg") }, r.verdict === "notjunk" ? "Allow" : "Block"),
+					armed("Remove", "Remove " + r.sender, () => jmap("SpamRule/set", { destroy: [r.id] })))),
+				h("div", { class: "sh" }, "VIP & muted sender alerts"),
+				h("p", { class: "m" }, "Always notify for VIP senders, or silence alerts from specific addresses or domains."),
+				h("div", { class: "r" },
+					alertSender,
+					alertMode,
+					btn("Add override", () => act(async () => {
+						const key = alertSender.value.trim().toLowerCase();
+						if (!key || !/^(@[a-z0-9.-]+|[^\s@]+@[^\s@]+)$/.test(key)) throw new Error("Enter an address or @domain");
+						const next = Object.assign({}, MAIL.senderOverrides || {});
+						next[key] = alertMode.value;
+						await saveSetting("alerts.senderOverrides", MAIL.senderOverridesSettingId, next);
+						notice = "Updated alert override for " + key;
+					}), "sm pri")),
+				overrides.length === 0 && h("div", { class: "r m" }, "No VIP or muted overrides yet."),
+				overrides.map(([sender, mode]) => h("div", { class: "r" },
+					h("span", { class: "c1 cut mono" }, sender),
+					h("span", { class: "tag" + (mode === "alert" ? " hi" : "") }, mode === "alert" ? "VIP · Always alert" : "Muted"),
+					armed("Remove", "Remove " + sender, async () => {
+						const next = Object.assign({}, MAIL.senderOverrides || {});
+						delete next[sender];
+						await saveSetting("alerts.senderOverrides", MAIL.senderOverridesSettingId, next);
+						notice = "Removed alert override for " + sender;
+					}))),
+				h("div", { class: "sh" }, "Inbound routing rules"),
+				h("p", { class: "m" }, "Forward matching newsletters or dispose of them automatically. Login codes, receipts, and Important mail stay protected."),
+				rules.length === 0 && h("div", { class: "r m" }, "No inbound routing rules configured."),
+				rules.map((rule, idx) => h("div", { class: "r" },
+					tg(rule.enabled !== false, "Enable " + rule.name, () => act(async () => {
+						const next = rules.map((x, i) => i === idx ? { ...x, enabled: x.enabled === false } : x);
+						await saveSetting("server.routingRules", MAIL.routingRulesSettingId, next);
+						notice = (rule.enabled === false ? "Enabled " : "Paused ") + rule.name;
+					})),
+					h("span", { class: "c1 cut" },
+						h("b", {}, rule.name),
+						h("small", {}, [
+							rule.from?.length && "from: " + rule.from.join(", "),
+							rule.to?.length && "to: " + rule.to.join(", "),
+							rule.categories?.length && "categories: " + rule.categories.join(", "),
+							rule.forwardTo && "→ " + rule.forwardTo,
+							"dispose: " + rule.dispose,
+						].filter(Boolean).join(" · "))),
+					btn("Edit", () => openRoutingRule(rule, idx), "sm"),
+					armed("Delete", "Delete " + rule.name, async () => {
+						const next = rules.filter((_, i) => i !== idx);
+						await saveSetting("server.routingRules", MAIL.routingRulesSettingId, next);
+						notice = "Deleted " + rule.name;
+					}))),
+				h("div", { class: "sh", style: { display: "flex", alignItems: "center", justifyContent: "space-between" } },
+					"Unconfirmed forwards" + (MAIL.unknownForwards ? " (" + MAIL.unknownForwards + ")" : ""),
+					MAIL.unknownForwards > 0 && armed("Dismiss all", "Dismiss all " + MAIL.unknownForwards + " forwards", () => call("POST", "/admin/api/forwards/dismiss", { all: true }))),
+				MAIL.unknownForwards === 0 && h("div", { class: "r m" }, "No unconfirmed forwards."),
+				(MAIL.forwards || []).map((f) => h("div", { class: "r" },
+					h("div", { class: "c1" }, h("b", {}, f.subject || "(no subject)"),
+						h("div", {}, (f.sender || "(unknown sender)") + " → " + f.destination),
+						h("small", {}, f.ruleId + " · " + new Date(f.at).toLocaleString() + " · " + f.emailId)),
+					armed("Dismiss", "Dismiss without resending", () => call("POST", "/admin/api/forwards/dismiss", { emailId: f.emailId, ruleId: f.ruleId, destination: f.destination, at: f.at })))),
+			],
+		};
+	},
+
+	"mail/vacation": () => {
+		if (!vacationDraft) {
+			const v = MAIL.vacation || { isEnabled: false, fromDate: null, toDate: null, subject: null, textBody: null, htmlBody: null };
+			vacationDraft = {
+				isEnabled: !!v.isEnabled,
+				fromLocal: isoToLocalInput(v.fromDate),
+				toLocal: isoToLocalInput(v.toDate),
+				subject: v.subject || "",
+				textBody: v.textBody || "",
+				htmlBody: v.htmlBody || "",
+			};
+		}
+		const d = vacationDraft;
+		const save = () => act(async () => {
+			if (d.isEnabled && !d.textBody.trim() && !d.htmlBody.trim()) {
+				throw new Error("Enter a message before turning on the vacation responder.");
+			}
+			const fromDate = localInputToIso(d.fromLocal);
+			const toDate = localInputToIso(d.toLocal);
+			if (fromDate && toDate && Date.parse(fromDate) > Date.parse(toDate)) {
+				throw new Error("Start date must be before end date.");
+			}
+			await jmap("VacationResponse/set", {
+				update: {
+					singleton: {
+						isEnabled: !!d.isEnabled,
+						fromDate,
+						toDate,
+						subject: d.subject.trim() ? d.subject.trim() : null,
+						textBody: d.textBody.trim() ? d.textBody : null,
+						htmlBody: d.htmlBody.trim() ? d.htmlBody : null,
+					},
+				},
+			});
+			vacationDraft = null;
+			notice = d.isEnabled ? "Vacation responder saved and enabled" : "Vacation responder saved";
+		});
+		return {
+			actions: [btn("Save vacation reply", save, "pri")],
+			body: [
+				!MAIL.sendEnabled && hint(S.household ? "Outgoing mail is off for this server; auto-replies won’t send until enabled." : "Sending is off (SEND_ENABLED); auto-replies won’t send until enabled."),
+				h("div", { class: "fl" },
+					h("span", { class: "lb" }, "Auto-reply"),
+					tg(d.isEnabled, "Enable vacation responder", () => { d.isEnabled = !d.isEnabled; dirty = true; render(); }),
+					st(d.isEnabled ? "Enabled" : "Off", d.isEnabled ? "ok" : null)),
+				h("div", { class: "fl" },
+					h("span", { class: "lb" }, "Starts (optional)"),
+					h("input", { type: "datetime-local", value: d.fromLocal, "aria-label": "Start date and time", oninput: (e) => { d.fromLocal = e.target.value; dirty = true; } }),
+					h("small", {}, "Leave blank to start immediately.")),
+				h("div", { class: "fl" },
+					h("span", { class: "lb" }, "Ends (optional)"),
+					h("input", { type: "datetime-local", value: d.toLocal, "aria-label": "End date and time", oninput: (e) => { d.toLocal = e.target.value; dirty = true; } }),
+					h("small", {}, "Leave blank until turned off manually.")),
+				h("div", { class: "fl" },
+					h("span", { class: "lb" }, "Subject"),
+					h("input", { class: "c1", value: d.subject, maxlength: "500", placeholder: "Out of office (optional; defaults to Re: original subject)", "aria-label": "Vacation subject", oninput: (e) => { d.subject = e.target.value; dirty = true; } })),
+				h("div", { class: "fl" },
+					h("span", { class: "lb" }, "Message"),
+					h("textarea", { class: "c1", value: d.textBody, rows: "6", placeholder: "Thanks for your email. I am away and will respond when I return.", "aria-label": "Vacation message", oninput: (e) => { d.textBody = e.target.value; dirty = true; } })),
+				h("details", { class: "ov" },
+					h("summary", {}, "Optional HTML version"),
+					h("div", { class: "fl" },
+						h("textarea", { class: "c1 mono", value: d.htmlBody, rows: "4", placeholder: "<p>Optional HTML auto-reply…</p>", "aria-label": "Vacation HTML message", oninput: (e) => { d.htmlBody = e.target.value; dirty = true; } }))),
+				h("p", { class: "m" }, "Courier sends at most one auto-reply per sender every 7 days, skips mailing lists, bulk senders, bounces, and junk, and marks replies with Auto-Submitted: auto-replied."),
+			],
+		};
+	},
+
+	"calendar/calendars": () => {
+		const serverCount = C.calendars.filter((x) => x.kind === "server").length;
+		const alertOptions = [["", "No default alert"], ["0", "At time of event"], ["2", "2 minutes before"], ["5", "5 minutes before"], ["10", "10 minutes before"], ["15", "15 minutes before"], ["30", "30 minutes before"], ["60", "1 hour before"]];
+		const curAlert = C.calendarAlertMinutes === null || C.calendarAlertMinutes === undefined ? "" : String(C.calendarAlertMinutes);
+		const alertSel = h("select", { "aria-label": "Default event alert" },
+			alertOptions.map(([v, text]) => h("option", { value: v, selected: v === curAlert }, text)));
+		if (curAlert && !alertOptions.some(([v]) => v === curAlert)) {
+			alertSel.append(h("option", { value: curAlert, selected: true }, curAlert + " minutes before"));
+		}
+		return {
+			actions: [
+				btn("New calendar", () => { sheet = { kind: "cal", id: null, name: "", color: COLORS[8][2] }; render(); document.querySelector(".sheet input").focus(); }),
+				C.feedsEnabled && btn("Add ICS feed", () => { sheet = { kind: "feed", id: null, name: "", url: "", color: COLORS[6][2], intervalMinutes: 60, alerts: false }; render(); document.querySelector(".sheet input").focus(); }),
+				S.household && (!C.connectEnabled || !C.accounts.some((a) => a.state === "ok"))
+					? h("a", { class: "btn pri", href: "/admin/google/" }, "Link Google")
+					: btn("Add Google calendar", () => openAdd(), "pri", !C.accounts.length),
+			],
+			body: [C.conflicts.map((f) => h("div",{class:"r"},
+				h("div",{class:"c1"},calName(f.calendar), h("div",{},f.edited ? "Google version kept over local edit" : "Google version restored after local deletion"),
+					h("small",{}, f.uid + " · " + new Date(f.at).toLocaleString())),
+				f.edited ? h("a",{class:"btn sm",href:"/admin/api/calendar-conflicts/"+encodeURIComponent(f.id)},"Download local edit") : null,
+				armed("Dismiss","Remove recovery record",()=>call("DELETE","/admin/api/calendar-conflicts/"+encodeURIComponent(f.id))))),
+			!C.calendars.length && hint("Create a calendar here or link one from Google."),
+			C.calendars.map((c) => {
+				const a = account(c.accountId);
+				const canSync = !S.household || (C.connectEnabled && a && a.state === "ok" && c.mode !== "import-only");
+				const kind = c.kind === "feed" ? "Outside" : c.kind === "server" ? "Courier" : (a ? a.email : "Google") + " · " + MODES[c.mode];
+				return h("div", { class: "r" }, sw(c.color), h("span", { class: "c1 cut" }, h("b", {}, c.name), " ", h("small", {}, kind)),
+					c.kind === "google" && (c.lastError ? st(c.lastError, true) : st(c.mode === "import-only" ? "Imported" : "Synced " + ago(c.lastSyncAt), "ok")),
+					c.kind === "server" && btn("Edit", () => { sheet = { kind: "cal", id: c.id, name: c.name, color: c.color || COLORS[8][2] }; render(); document.querySelector(".sheet input")?.focus(); }, "sm"),
+					c.kind === "server" && (serverCount > 1
+						? armed("Delete", "Delete " + c.name, () => call("DELETE", "/admin/api/calendars/" + encodeURIComponent(c.id)))
+						: h("button", { class: "btn sm", disabled: true, title: "Keep at least one Courier calendar" }, "Delete")),
+					c.kind === "google" && canSync && c.mode !== "import-only" && h("div", { class: "seg" }, [["read-only", "View only"], ["two-way", "Two-way"]].map(([m, text]) =>
+						h("button", { class: m === c.mode ? "on" : "", "aria-pressed": String(m === c.mode), onclick: () => m !== c.mode && act(() =>
+							call("POST", "/admin/api/google-calendar", { googleCalendarId: c.googleCalendarId, accountId: c.accountId, calendarSlug: c.slug, name: c.name, mode: m })) }, text))),
+					c.kind === "google" && canSync && btn("Sync now", () => act(() => jmap("GoogleCalendarSync/set", { update: { [c.id]: { resync: true } } })), "sm"),
+					c.kind === "google" && armed("Unlink", "Unlink, keep events", () => jmap("GoogleCalendarSync/set", { destroy: [c.id] })));
+			}),
+			h("div", { class: "sh" }, "Subscribed ICS feeds"),
+			!C.feedsEnabled && hint("Set FEED_URL_KEY to subscribe to external ICS calendar feeds."),
+			C.feedsEnabled && FEEDS.length === 0 && h("div", { class: "r m" }, "No subscribed ICS feeds yet."),
+			FEEDS.map((f) => h("div", { class: "r" },
+				sw(f.color),
+				h("span", { class: "c1 cut" },
+					h("b", {}, f.name), " ",
+					h("small", {}, "Every " + (f.intervalMinutes || 60) + " min" + (f.lastFetchAt ? " · fetched " + ago(f.lastFetchAt) : "")),
+					f.lastError && h("div", { class: "m" }, f.lastError)),
+				f.lastError ? st("Error", true) : st(f.eventCount != null ? f.eventCount + " events" : "Active", "ok"),
+				tg(!!f.alerts, "Event alerts for " + f.name, () => act(() => jmap("CalendarFeed/set", { update: { [f.id]: { alerts: !f.alerts } } }))),
+				btn("Edit", () => { sheet = { kind: "feed", id: f.id, name: f.name, url: "", color: f.color || COLORS[6][2], intervalMinutes: f.intervalMinutes || 60, alerts: !!f.alerts }; render(); document.querySelector(".sheet input")?.focus(); }, "sm"),
+				armed("Remove", "Remove " + f.name, () => jmap("CalendarFeed/set", { destroy: [f.id] })))),
+			h("div", { class: "sh" }, "Calendar preferences"),
+			h("div", { class: "fl" },
+				h("span", { class: "lb" }, "Default event alert"),
+				alertSel,
+				btn("Save", () => act(async () => {
+					const val = alertSel.value === "" ? null : Number(alertSel.value);
+					await saveSetting("server.calendarAlertMinutes", C.calendarAlertSettingId, val);
+					notice = val === null ? "Default event alerts turned off" : "Default event alert set to " + val + " min";
+				}), "sm"),
+				h("small", {}, "Applies to events without their own reminder."))],
+		};
+	},
 
 	"calendar/accounts": () => ({
 		actions: S.household ? [
@@ -1085,11 +1423,18 @@ const VIEWS = {
 			S.household && !C.connectEnabled && (S.operator ? row("/admin/server/#integrations", "Google sign-in is off", "Set up the server’s Google client") : hint("Ask a server admin to enable Google sign-in.")),
 			S.household && C.connectEnabled && !C.accounts.length && hint("Link a Google account to import or sync its calendars."),
 			!S.household && !C.connectEnabled && h("a", { class: "r", href: "#system/secrets" }, st("GOOGLE_TOKEN_KEY or GOOGLE_OAUTH_CLIENT not set", true)),
-			C.accounts.map((a) => h("div", { class: "r" }, h("span", { class: "av" }, "G"),
-				h("span", { class: "c1 cut" }, h("b", {}, a.email), " ", h("small", {}, a.calendars + (a.calendars === 1 ? " calendar" : " calendars"))),
-				a.state === "reconnect" ? st("Sign-in expired", true) : st("Connected", "ok"),
-				C.connectEnabled && h("a", { class: "btn sm" + (a.state === "reconnect" ? " pri" : ""), href: S.household ? "/admin/google/" : "/admin/google/connect?hint=" + encodeURIComponent(a.email) }, "Reconnect"),
-				a.calendars === 0 && armed("Remove", "Remove " + a.email, () => jmap("CalendarAccount/set", { destroy: [a.id] })))),
+			C.accounts.map((a) => {
+				const days = oauthAgeDays(a);
+				const warnAge = a.state === "ok" && days !== null && days >= 5;
+				return h("div", { class: "r" }, h("span", { class: "av" }, "G"),
+					h("span", { class: "c1 cut" },
+						h("b", {}, a.email), " ",
+						h("small", {}, a.calendars + (a.calendars === 1 ? " calendar" : " calendars") + (days !== null ? " · connected " + days + (days === 1 ? " day ago" : " days ago") : "")),
+						warnAge && h("div", { class: "m" }, "Google OAuth apps in Testing mode expire grants after 7 days. Reconnect soon if unpublished.")),
+					a.state === "reconnect" ? st("Sign-in expired", true) : warnAge ? h("span", { class: "tag chg" }, "Expires soon?") : st("Connected", "ok"),
+					C.connectEnabled && h("a", { class: "btn sm" + (a.state === "reconnect" ? " pri" : ""), href: S.household ? "/admin/google/" : "/admin/google/connect?hint=" + encodeURIComponent(a.email) }, "Reconnect"),
+					a.calendars === 0 && armed("Remove", "Remove " + a.email, () => jmap("CalendarAccount/set", { destroy: [a.id] })));
+			}),
 			!S.household && C.legacyAccount && h("div", { class: "r" }, h("span", { class: "av" }, "G"),
 				h("span", { class: "c1 cut" }, h("b", {}, "Server secret"), " ", h("small", { class: "mono" }, "GOOGLE_CALENDAR_OAUTH")),
 				st(C.mirrors.filter((m) => !m.accountId).length + " calendars")),
@@ -1119,8 +1464,11 @@ const VIEWS = {
 			S.devices && !S.grants.some((g) => g.kind === "device") && hint("No devices signed in."),
 			S.grants.filter((g) => g.kind === "device").map(grant),
 			h("div", { class: "sh" }, "Passkeys"),
+			S.passkeys.length === 1 && hint("Add a second passkey before removing your last one."),
 			S.passkeys.map((p) => h("div", { class: "r" }, h("span", { class: "c1 cut" }, h("b", {}, p.name), " ", h("small", {}, "used " + ago(p.lastUsedAt))),
-				armed("Delete", "Delete " + p.name, () => removePasskey(p.id)))),
+				S.passkeys.length <= 1
+					? h("button", { class: "btn sm", disabled: true, title: "Keep at least one passkey" }, "Delete")
+					: armed("Delete", "Delete " + p.name, () => removePasskey(p.id)))),
 			passkeyForm(),
 			permissionsLink(),
 		] };
@@ -1161,6 +1509,33 @@ const VIEWS = {
 	"system/secrets": () => ({
 		body: S.secrets.map((s) => h("div", { class: "r" }, h("span", { class: "mono", style: { flex: "0 1 260px" } }, s.name), h("span", { class: "c1 m" }, s.use), st(s.set ? "Set" : "Not set", s.set ? "ok" : (!s.set && /^GOOGLE_(OAUTH|TOKEN)/.test(s.name) && !C.connectEnabled) || (!s.set && s.name === "MAIL_SMTP_KEY" && MAIL.servers.length > 0)))),
 	}),
+
+	"system/health": () => {
+		const box = HEALTH?.mailboxes?.[0];
+		return {
+			actions: [btn("Refresh", () => act(async () => {}), "sm")],
+			body: [
+				h("div", { class: "sh" }, "Mailbox health"),
+				!box && hint("Health status unavailable."),
+				box && [
+					h("div", { class: "r" }, h("span", { class: "c1" }, "Dead background jobs"), st(String(box.deadJobs), box.deadJobs ? true : "ok"),
+						box.deadJobs > 0 && armed("Retry dead jobs", "Retry " + box.deadJobs + " dead jobs", () => call("POST", "/admin/api/jobs/retry-dead", {}))),
+					h("div", { class: "r" }, h("span", { class: "c1" }, "Unresolved sends"), st(String(box.unknownSends), box.unknownSends ? true : "ok")),
+					h("div", { class: "r" }, h("span", { class: "c1" }, "Unconfirmed forwards"), st(String(box.unknownForwards), box.unknownForwards ? true : "ok"),
+						box.unknownForwards > 0 && h("a", { class: "btn sm", href: "#mail/spam-alerts" }, "Review")),
+					h("div", { class: "r" }, h("span", { class: "c1" }, "Google sync errors"), st(String(box.gmailErrors + box.calendarErrors), (box.gmailErrors + box.calendarErrors) ? true : "ok")),
+					h("div", { class: "r" }, h("span", { class: "c1" }, "Database size"), h("small", {}, (box.databaseBytes / 1048576).toFixed(1) + " MiB")),
+					h("div", { class: "r" }, h("span", { class: "c1" }, "Last backup"), h("small", {}, box.lastBackupAt ? new Date(box.lastBackupAt).toLocaleString() : "No backup yet")),
+				],
+				h("div", { class: "sh" }, "Backup epochs"),
+				EPOCHS?.currentEpoch && h("div", { class: "r" }, h("span", { class: "c1" }, "Current epoch"), h("code", { class: "mono" }, EPOCHS.currentEpoch)),
+				(!EPOCHS?.epochs || EPOCHS.epochs.length === 0) && hint("No completed checkpoint epochs found in R2 yet."),
+				(EPOCHS?.epochs || []).map((ep) => h("div", { class: "r" },
+					h("span", { class: "c1 mono" }, ep.epoch),
+					h("small", {}, "Journal #" + ep.latestJournalId + (ep.lastBackupAt ? " · " + new Date(ep.lastBackupAt).toLocaleString() : "")))),
+			],
+		};
+	},
 };
 
 function ruleState(r) {
@@ -1366,15 +1741,123 @@ const SHEETS = {
 	},
 	cal: () => {
 		const s = sheet;
-		const create = () => s.name.trim() && act(async () => { sheet = null; await call("POST", "/admin/api/calendars", { name: s.name.trim(), color: s.color }); });
-		const add = btn("Create calendar", create, "pri", !s.name.trim());
+		const save = () => s.name.trim() && act(async () => {
+			if (s.id) await call("PUT", "/admin/api/calendars/" + encodeURIComponent(s.id), { name: s.name.trim(), color: s.color });
+			else await call("POST", "/admin/api/calendars", { name: s.name.trim(), color: s.color });
+			sheet = null;
+			notice = s.id ? "Updated calendar" : "Created calendar";
+		});
+		const add = btn(s.id ? "Save calendar" : "Create calendar", save, "pri", !s.name.trim());
 		const name = h("input", { value: s.name, maxlength: "80", placeholder: "Name", "aria-label": "Name",
-			oninput: (e) => { s.name = e.target.value; add.disabled = !s.name.trim(); }, onkeydown: (e) => e.key === "Enter" && create() });
-		return sheetBox("New calendar", [
+			oninput: (e) => { s.name = e.target.value; add.disabled = !s.name.trim(); }, onkeydown: (e) => e.key === "Enter" && save() });
+		return sheetBox(s.id ? "Edit calendar" : "New calendar", [
 			h("div", { class: "fl" }, h("span", { class: "lb" }, "Name"), name),
 			h("div", { class: "fl" }, h("span", { class: "lb" }, "Color"), h("span", { class: "dots" }, COLORS.map(([, label, hex]) =>
 				h("button", { class: "dot" + (s.color === hex ? " on" : ""), "aria-label": label, "aria-pressed": String(s.color === hex), style: { background: hex }, onclick: () => { s.color = hex; render(); } })))),
 		], add);
+	},
+	signature: () => {
+		const s = sheet;
+		const save = () => act(async () => {
+			const patch = {
+				name: s.name.trim(),
+				textSignature: s.textSignature,
+				htmlSignature: s.htmlSignature,
+			};
+			if (s.id) await jmap("Identity/set", { update: { [s.id]: patch } });
+			else await jmap("Identity/set", { create: { i: { email: s.email, ...patch } } });
+			sheet = null;
+			notice = "Saved signature for " + s.email;
+		});
+		return sheetBox("Signature · " + s.email, [
+			h("div", { class: "fl" }, h("span", { class: "lb" }, "Display name"),
+				h("input", { class: "c1", value: s.name, maxlength: "120", placeholder: "Your name", "aria-label": "Display name", oninput: (e) => { s.name = e.target.value; } })),
+			h("div", { class: "fl" }, h("span", { class: "lb" }, "Plain signature"),
+				h("textarea", { class: "c1", value: s.textSignature, rows: "4", placeholder: "Best,\nAlex", "aria-label": "Plain text signature", oninput: (e) => { s.textSignature = e.target.value; } })),
+			h("details", { class: "ov" },
+				h("summary", {}, "Optional HTML signature"),
+				h("div", { class: "fl" },
+					h("textarea", { class: "c1 mono", value: s.htmlSignature, rows: "4", placeholder: "<p>Best,<br>Alex</p>", "aria-label": "HTML signature", oninput: (e) => { s.htmlSignature = e.target.value; } }))),
+		], btn("Save signature", save, "pri"));
+	},
+	feed: () => {
+		const s = sheet;
+		const canSave = () => !!(s.name.trim() && (s.id || /^https?:\/\//i.test(s.url.trim())));
+		const save = () => canSave() && act(async () => {
+			const intervalMinutes = Math.max(15, Math.min(1440, Math.floor(Number(s.intervalMinutes) || 60)));
+			if (s.id) {
+				await jmap("CalendarFeed/set", {
+					update: { [s.id]: { name: s.name.trim(), color: s.color, intervalMinutes, alerts: !!s.alerts } },
+				});
+			} else {
+				await jmap("CalendarFeed/set", {
+					create: { f: { name: s.name.trim(), url: s.url.trim(), color: s.color, intervalMinutes, alerts: !!s.alerts } },
+				});
+			}
+			sheet = null;
+			notice = s.id ? "Updated feed" : "Added ICS feed";
+		});
+		const saveBtn = btn(s.id ? "Save feed" : "Add feed", save, "pri", !canSave());
+		const sync = () => { saveBtn.disabled = !canSave(); };
+		return sheetBox(s.id ? "Edit ICS feed" : "Add ICS feed", [
+			h("div", { class: "fl" }, h("span", { class: "lb" }, "Name"),
+				h("input", { class: "c1", value: s.name, maxlength: "80", placeholder: "Team holidays", "aria-label": "Feed name", oninput: (e) => { s.name = e.target.value; sync(); } })),
+			!s.id && h("div", { class: "fl" }, h("span", { class: "lb" }, "Feed URL"),
+				h("input", { class: "c1 mono", type: "url", value: s.url, placeholder: "https://example.org/calendar.ics", "aria-label": "ICS feed URL", oninput: (e) => { s.url = e.target.value; sync(); } })),
+			h("div", { class: "fl" }, h("span", { class: "lb" }, "Refresh (min)"),
+				h("input", { type: "number", min: "15", max: "1440", value: String(s.intervalMinutes), style: { width: "110px" }, "aria-label": "Refresh interval minutes", oninput: (e) => { s.intervalMinutes = e.target.value; } })),
+			h("div", { class: "fl" }, h("span", { class: "lb" }, "Event alerts"),
+				tg(!!s.alerts, "Enable event alerts for feed", () => { s.alerts = !s.alerts; render(); })),
+			h("div", { class: "fl" }, h("span", { class: "lb" }, "Color"), h("span", { class: "dots" }, COLORS.map(([, label, hex]) =>
+				h("button", { class: "dot" + (s.color === hex ? " on" : ""), "aria-label": label, "aria-pressed": String(s.color === hex), style: { background: hex }, onclick: () => { s.color = hex; render(); } })))),
+		], saveBtn);
+	},
+	routingRule: () => {
+		const s = sheet;
+		const splitList = (v) => v.split(/[\s,]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
+		const canSave = () => !!(s.name.trim() && (splitList(s.from).length || splitList(s.to).length || splitList(s.categories).length));
+		const save = () => canSave() && act(async () => {
+			const rules = (MAIL.routingRules || []).slice();
+			const id = s.id || slugFor(s.name.trim(), new Set(rules.map((r) => r.id)));
+			const obj = {
+				id,
+				name: s.name.trim(),
+				enabled: !!s.enabled,
+				...(splitList(s.from).length ? { from: splitList(s.from) } : {}),
+				...(splitList(s.to).length ? { to: splitList(s.to) } : {}),
+				...(splitList(s.excludeFrom).length ? { excludeFrom: splitList(s.excludeFrom) } : {}),
+				...(splitList(s.categories).length ? { categories: splitList(s.categories) } : {}),
+				onlyNewsletters: !!s.onlyNewsletters,
+				forwardTo: s.forwardTo.trim() ? s.forwardTo.trim().toLowerCase() : null,
+				dispose: s.dispose || "keep",
+			};
+			if (s.index >= 0) rules[s.index] = obj;
+			else rules.push(obj);
+			await saveSetting("server.routingRules", MAIL.routingRulesSettingId, rules);
+			sheet = null;
+			notice = "Saved routing rule " + obj.name;
+		});
+		const saveBtn = btn(s.index >= 0 ? "Save rule" : "Add rule", save, "pri", !canSave());
+		const sync = () => { saveBtn.disabled = !canSave(); };
+		return sheetBox(s.index >= 0 ? "Edit routing rule" : "New routing rule", [
+			h("div", { class: "fl" }, h("span", { class: "lb" }, "Name"),
+				h("input", { class: "c1", value: s.name, maxlength: "120", placeholder: "Newsletters to Reader", "aria-label": "Rule name", oninput: (e) => { s.name = e.target.value; sync(); } })),
+			h("div", { class: "fl" }, h("span", { class: "lb" }, "From"),
+				h("input", { class: "c1 mono", value: s.from, placeholder: "news@example.org, @substack.com", "aria-label": "From patterns", oninput: (e) => { s.from = e.target.value; sync(); } })),
+			h("div", { class: "fl" }, h("span", { class: "lb" }, "To"),
+				h("input", { class: "c1 mono", value: s.to, placeholder: "news@yourdomain.com", "aria-label": "To patterns", oninput: (e) => { s.to = e.target.value; sync(); } })),
+			h("div", { class: "fl" }, h("span", { class: "lb" }, "Categories"),
+				h("input", { class: "c1 mono", value: s.categories, placeholder: "newsletter, marketing", "aria-label": "Categories", oninput: (e) => { s.categories = e.target.value; sync(); } })),
+			h("div", { class: "fl" }, h("span", { class: "lb" }, "Exclude from"),
+				h("input", { class: "c1 mono", value: s.excludeFrom, placeholder: "billing@example.org", "aria-label": "Exclude from", oninput: (e) => { s.excludeFrom = e.target.value; } })),
+			h("div", { class: "fl" }, h("span", { class: "lb" }, "Forward to"),
+				h("input", { class: "c1 mono", type: "email", value: s.forwardTo, placeholder: "Optional email address", "aria-label": "Forward to", oninput: (e) => { s.forwardTo = e.target.value; } })),
+			h("div", { class: "fl" }, h("span", { class: "lb" }, "Local copy"),
+				seg([["keep", "Keep"], ["archive", "Archive"], ["trash", "Trash"]], s.dispose, (v) => { s.dispose = v; render(); }, "Local disposal")),
+			h("div", { class: "fl" }, h("span", { class: "lb" }, "Only newsletters"),
+				tg(!!s.onlyNewsletters, "Only route newsletters and bulk mail", () => { s.onlyNewsletters = !s.onlyNewsletters; render(); }),
+				h("small", {}, "Protects login codes, receipts, and Important mail.")),
+		], saveBtn);
 	},
 	newSplit: () => {
 		const s = sheet;
@@ -1427,6 +1910,8 @@ const SHEETS = {
 			splitDraft.rollups = splitDraft.rollups || [];
 			if (s.index >= 0) splitDraft.rollups[s.index] = obj;
 			else splitDraft.rollups.push(obj);
+			dirty = true;
+			clearSplitPreview();
 			sheet = null;
 			render();
 		};
@@ -1445,16 +1930,21 @@ const SHEETS = {
 		const options = (list, value, pick, label) => h("select", { "aria-label": label, onchange: (e) => { pick(e.target.value); render(); } },
 			h("option", { value: "", selected: !value }, "Choose"), list.map((c) => h("option", { value: c.id, selected: c.id === value }, c.name)));
 		const from = C.calendars.find((c) => c.id === s.sourceId);
-		const label = h("input", { value: s.label, maxlength: "80", placeholder: "Label", "aria-label": "Label", oninput: (e) => { s.label = e.target.value; } });
+		const canCreate = () => Boolean(s.sourceId && s.destId && (s.showAs !== "label" || s.label.trim()));
+		const submit = () => canCreate() && act(async () => {
+			const res = await jmap("CalendarSyncRule/set", { create: { n: { sourceId: s.sourceId, destId: s.destId, bothWays: s.bothWays && from.writable, showAs: s.showAs, label: s.label } } });
+			sheet = null; go("#calendar/sync/" + res.created.n.id);
+		});
+		const createBtn = btn("Create rule", submit, "pri", !canCreate());
+		const label = h("input", { value: s.label, maxlength: "80", placeholder: "Label", "aria-label": "Label",
+			oninput: (e) => { s.label = e.target.value; createBtn.disabled = !canCreate(); },
+			onkeydown: (e) => e.key === "Enter" && submit() });
 		return sheetBox("New sync rule", [
 			h("div", { class: "fl" }, h("span", { class: "lb" }, "From"), options(C.calendars, s.sourceId, (v) => { s.sourceId = v; if (s.destId === v) s.destId = ""; }, "From")),
 			h("div", { class: "fl" }, h("span", { class: "lb" }, "To"), options(C.calendars.filter((c) => c.writable && c.id !== s.sourceId), s.destId, (v) => { s.destId = v; }, "To")),
 			h("div", { class: "fl" }, h("span", { class: "lb" }, "Both ways"), tg(s.bothWays && !!from && from.writable, "Both ways", () => { if (from && from.writable) { s.bothWays = !s.bothWays; render(); } })),
 			h("div", { class: "fl" }, h("span", { class: "lb" }, "Show as"), seg(SHOW, s.showAs, (v) => { s.showAs = v; render(); }, "Show as"), s.showAs === "label" && label),
-		], btn("Create rule", () => act(async () => {
-			const res = await jmap("CalendarSyncRule/set", { create: { n: { sourceId: s.sourceId, destId: s.destId, bothWays: s.bothWays && from.writable, showAs: s.showAs, label: s.label } } });
-			sheet = null; go("#calendar/sync/" + res.created.n.id);
-		}), "pri", !s.sourceId || !s.destId || (s.showAs === "label" && !s.label.trim())));
+		], createBtn);
 	},
 };
 
@@ -1506,9 +1996,19 @@ async function addPasskey(name) {
 
 const gerror = new URLSearchParams(location.search).get("gerror");
 if (gerror) { err = GERRORS[gerror] || "Google sign-in failed"; history.replaceState(null, "", location.pathname + location.hash); }
-let dirty = false;
+let dirty = false, lastHash = location.hash;
 app.addEventListener("input", () => { if (!sheet) dirty = true; if (splitDraft && splitPreview) clearSplitPreview(); });
-addEventListener("hashchange", () => { dirty = false; err = ""; notice = ""; sheet = null; splitPreview = null; splitDraft = null; render(); });
+addEventListener("beforeunload", (e) => { if (dirty && (splitDraft || vacationDraft)) { e.preventDefault(); e.returnValue = ""; } });
+addEventListener("hashchange", () => {
+	if (dirty && (splitDraft || vacationDraft) && location.hash !== lastHash) {
+		if (!confirm("Discard unsaved changes?")) {
+			history.replaceState(null, "", location.pathname + lastHash);
+			return;
+		}
+	}
+	lastHash = location.hash;
+	dirty = false; err = ""; notice = ""; sheet = null; splitPreview = null; splitDraft = null; vacationDraft = null; render();
+});
 addEventListener("keydown", (e) => { if (e.key === "Escape" && sheet && !(sheet.kind === "key" && sheet.made)) closeSheet(); });
 load().catch((e) => { app.textContent = e.message; });
 setInterval(() => { if (!registeringPasskey && !sheet && document.visibilityState === "visible" && document.activeElement === document.body && !dirty) load().catch(() => {}); }, 30000);

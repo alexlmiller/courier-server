@@ -131,7 +131,11 @@ function takeChallenge(
 	consent: string | null,
 ): boolean {
 	return store.tx(() => {
-		const row = store.one<{ purpose: string; expires_at: number; consent: string | null }>(
+		const row = store.one<{
+			purpose: string;
+			expires_at: number;
+			consent: string | null;
+		}>(
 			"SELECT purpose, expires_at, consent FROM webauthn_challenge WHERE challenge = ?",
 			challenge,
 		);
@@ -153,7 +157,12 @@ function checkClientData(
 	consent: string | null,
 ): Uint8Array {
 	const raw = fromB64url(encoded);
-	let data: { type?: unknown; challenge?: unknown; origin?: unknown; crossOrigin?: unknown };
+	let data: {
+		type?: unknown;
+		challenge?: unknown;
+		origin?: unknown;
+		crossOrigin?: unknown;
+	};
 	try {
 		data = JSON.parse(new TextDecoder().decode(raw));
 	} catch {
@@ -279,7 +288,12 @@ export async function registerPasskey(
 			name,
 			now,
 		);
-		return { id: input.id, name, createdAt: new Date(now).toISOString(), lastUsedAt: null };
+		return {
+			id: input.id,
+			name,
+			createdAt: new Date(now).toISOString(),
+			lastUsedAt: null,
+		};
 	});
 }
 
@@ -350,9 +364,12 @@ export async function verifyPasskey(
 
 export function listPasskeys(store: Store): PasskeyInfo[] {
 	return store
-		.all<{ id: string; name: string; created_at: number; last_used_at: number | null }>(
-			"SELECT id, name, created_at, last_used_at FROM passkey ORDER BY created_at",
-		)
+		.all<{
+			id: string;
+			name: string;
+			created_at: number;
+			last_used_at: number | null;
+		}>("SELECT id, name, created_at, last_used_at FROM passkey ORDER BY created_at")
 		.map((r) => ({
 			id: r.id,
 			name: r.name,
@@ -364,7 +381,10 @@ export function listPasskeys(store: Store): PasskeyInfo[] {
 export function deletePasskey(store: Store, id: string): boolean {
 	return store.tx(() => {
 		const found = !!store.one("SELECT 1 AS x FROM passkey WHERE id = ?", id);
+		if (!found) return false;
+		const remaining = store.one<{ n: number }>("SELECT COUNT(*) AS n FROM passkey")?.n ?? 0;
+		if (remaining <= 1) throw new PasskeyError("Add another passkey before removing this one");
 		store.run("DELETE FROM passkey WHERE id = ?", id);
-		return found;
+		return true;
 	});
 }

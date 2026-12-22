@@ -11,6 +11,7 @@ export interface Draft {
 	bcc: Address[];
 	subject: string;
 	text: string;
+	html?: string;
 	attachments: Attachment[];
 	inReplyTo: string[];
 	references: string[];
@@ -159,13 +160,13 @@ async function checkDraft(client: Mail, id: string, draftsId: string) {
 	});
 	if (!list[0]?.keywords.$draft || !list[0].mailboxIds[draftsId])
 		throw new Error("This draft moved or was sent elsewhere. Check Sent and Drafts.");
-	const { ids, queryState } = await client.call<{ ids: string[]; queryState: string }>(
-		"EmailSubmission/query",
-		{
-			filter: { emailIds: [id] },
-			limit: 50,
-		},
-	);
+	const { ids, queryState } = await client.call<{
+		ids: string[];
+		queryState: string;
+	}>("EmailSubmission/query", {
+		filter: { emailIds: [id] },
+		limit: 50,
+	});
 	if (ids.length) {
 		const { list } = await client.call<{ list: { sendState: string }[] }>("EmailSubmission/get", {
 			ids,
@@ -229,7 +230,8 @@ export async function saveDraft(
 	adopt?: (saved: SavedDraft) => void,
 ) {
 	const old = previous ? await checkDraft(client, previous, draftsId) : undefined;
-	const { identity, to, cc, bcc, subject, text, attachments, inReplyTo, references } = draft;
+	const { identity, to, cc, bcc, subject, text, html, attachments, inReplyTo, references } = draft;
+	const hasHtml = typeof html === "string" && html.trim().length > 0;
 	const domain = identity.email.split("@").at(-1);
 	const saved = await retryDraftWrite(
 		(checked) =>
@@ -255,7 +257,10 @@ export async function saveDraft(
 						inReplyTo,
 						references,
 						textBody: [{ partId: "text", type: "text/plain" }],
-						bodyValues: { text: { value: text } },
+						...(hasHtml ? { htmlBody: [{ partId: "html", type: "text/html" }] } : {}),
+						bodyValues: hasHtml
+							? { text: { value: text }, html: { value: html } }
+							: { text: { value: text } },
 						attachments: attachments.map(({ blobId, name, type }) => ({
 							blobId,
 							name,
@@ -321,7 +326,9 @@ export async function submit(
 	draft: Draft,
 	later?: string,
 ) {
-	const rcptTo = [...draft.to, ...draft.cc, ...draft.bcc].map(({ email }) => ({ email }));
+	const rcptTo = [...draft.to, ...draft.cc, ...draft.bcc].map(({ email }) => ({
+		email,
+	}));
 	if (!rcptTo.length) throw new Error("Add a recipient.");
 	if (!client.has("submission"))
 		throw new Error("You can save drafts but cannot send from this inbox.");
@@ -381,7 +388,9 @@ export async function submit(
 export async function cancelSend(client: Mail, id: string, draftsId: string) {
 	const result = await client.call<Result>("EmailSubmission/set", {
 		update: { [id]: { undoStatus: "canceled" } },
-		onSuccessUpdateEmail: { [id]: { mailboxIds: { [draftsId]: true }, "keywords/$draft": true } },
+		onSuccessUpdateEmail: {
+			[id]: { mailboxIds: { [draftsId]: true }, "keywords/$draft": true },
+		},
 	});
 	if (!Object.hasOwn(result.updated ?? {}, id)) {
 		const reason = result.notUpdated?.[id];

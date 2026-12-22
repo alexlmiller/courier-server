@@ -1,6 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { canFold, type Line, type Marker, markerFor, sections } from "./sections.js";
-import type { Email } from "./types.js";
+import type { Client } from "./client.js";
+import {
+	canFold,
+	type Line,
+	type Marker,
+	markerFor,
+	sections,
+	suspiciousLink,
+} from "./sections.js";
+import type { Attachment, Email } from "./types.js";
 
 // Parse only inside an inert template. Rebuild a small semantic subset from scratch.
 // No original nodes, styles, resources or attributes are attached to the page.
@@ -61,21 +69,39 @@ function webUrl(value: string) {
 	} catch {}
 }
 
+export { suspiciousLink };
+
 function link(url: URL, text: string) {
-	// A button prevents automatic link previews, speculative navigations and DNS lookups.
-	const button = document.createElement("button");
-	button.type = "button";
-	button.className = "message-link";
-	button.title = url.href;
-	button.textContent = text.trim() || url.href;
-	button.onclick = () => {
-		if (confirm(`Open this link in a new tab?\n\n${url.href}`))
-			window.open(url.href, "_blank", "noopener,noreferrer");
-	};
-	return button;
+	const anchor = document.createElement("a");
+	anchor.className = "message-link";
+	anchor.href = url.href;
+	anchor.target = "_blank";
+	anchor.rel = "noopener noreferrer";
+	anchor.referrerPolicy = "no-referrer";
+	anchor.dataset.href = url.href;
+	anchor.title = url.href;
+	anchor.textContent = text.trim() || url.href;
+	if (suspiciousLink(url, text)) {
+		anchor.onclick = (e) => {
+			if (!confirm(`This link points to ${url.hostname}:\n\n${url.href}\n\nOpen in a new tab?`)) {
+				e.preventDefault();
+			}
+		};
+	}
+	return anchor;
 }
 
-function markup(value: string, markers?: WeakMap<Node, Marker>) {
+interface ImageContext {
+	cidMap: Map<string, Attachment>;
+	client?: Pick<Client, "blobUrl"> | undefined;
+	remotePlaceholders: HTMLElement[];
+}
+
+function normalizeCid(raw: string): string {
+	return raw.trim().replace(/^cid:/i, "").replace(/^<|>$/g, "").toLowerCase();
+}
+
+function markup(value: string, markers?: WeakMap<Node, Marker>, images?: ImageContext) {
 	const source = document.createElement("template");
 	source.innerHTML = value;
 	const result = document.createDocumentFragment();
@@ -88,7 +114,43 @@ function markup(value: string, markers?: WeakMap<Node, Marker>) {
 		const tag = input.localName;
 		if (skip.has(tag) || input.hasAttribute("hidden")) return;
 		if (tag === "img") {
-			parent.append(input.getAttribute("alt") || "");
+			const src = (input.getAttribute("src") || "").trim();
+			const alt = input.getAttribute("alt") || "";
+			if (images && /^cid:/i.test(src)) {
+				const part = images.cidMap.get(normalizeCid(src));
+				if (part?.blobId && images.client?.blobUrl) {
+					const img = document.createElement("img");
+					img.className = "inline-image";
+					img.alt = alt;
+					img.loading = "lazy";
+					parent.append(img);
+					void images.client
+						.blobUrl(part.blobId, part.type)
+						.then((url) => {
+							if (img.isConnected) img.src = url;
+							else URL.revokeObjectURL(url);
+						})
+						.catch(() => {
+							if (alt) img.replaceWith(document.createTextNode(alt));
+							else img.remove();
+						});
+					return;
+				}
+			} else if (images && /^https:\/\//i.test(src)) {
+				const remote = webUrl(src);
+				if (remote) {
+					// Never auto-fetch remote images: hold as an inert placeholder until user opts in.
+					const slot = document.createElement("span");
+					slot.className = "remote-img-placeholder";
+					slot.dataset.src = remote.href;
+					slot.dataset.alt = alt;
+					if (alt) slot.textContent = alt;
+					images.remotePlaceholders.push(slot);
+					parent.append(slot);
+					return;
+				}
+			}
+			if (alt) parent.append(alt);
 			return;
 		}
 		if (tag === "a") {
@@ -123,6 +185,70 @@ function markup(value: string, markers?: WeakMap<Node, Marker>) {
 	return result;
 }
 
+/**
+ * Sanitizes HTML for loading into the contenteditable composer: preserves formatting tags
+ * (paragraphs, line breaks, bold, italic, underline, strike, lists, blockquotes, links)
+ * while stripping scripts, styles, remote images, and arbitrary attributes.
+ */
+export function sanitizeEditableHtml(value: string): string {
+	const editableTags = new Set([
+		"p",
+		"div",
+		"br",
+		"b",
+		"strong",
+		"i",
+		"em",
+		"u",
+		"s",
+		"ul",
+		"ol",
+		"li",
+		"blockquote",
+		"code",
+		"pre",
+	]);
+	const source = document.createElement("template");
+	source.innerHTML = value;
+	const host = document.createElement("div");
+	function walk(input: Node, parent: HTMLElement, depth: number) {
+		if (input.nodeType === Node.TEXT_NODE) {
+			parent.append(input.textContent ?? "");
+			return;
+		}
+		if (!(input instanceof Element) || depth > 50) return;
+		const tag = input.localName;
+		if (skip.has(tag) || input.hasAttribute("hidden")) return;
+		if (tag === "img") {
+			const alt = input.getAttribute("alt");
+			if (alt) parent.append(alt);
+			return;
+		}
+		if (tag === "a") {
+			const url = webUrl(input.getAttribute("href") || "");
+			if (url) {
+				const a = document.createElement("a");
+				a.href = url.href;
+				a.rel = "noopener noreferrer";
+				a.textContent = input.textContent?.trim() || url.href;
+				parent.append(a);
+				return;
+			}
+		}
+		const target = editableTags.has(tag) ? document.createElement(tag) : parent;
+		if (target !== parent) parent.append(target);
+		for (const child of input.childNodes) walk(child, target, depth + 1);
+	}
+	for (const child of source.content.childNodes) walk(child, host, 0);
+	return host.innerHTML;
+}
+
+export function htmlParts(email: Email): string {
+	return parts(email, true)
+		.map((v) => v.value)
+		.join("\n");
+}
+
 function parts(email: Email, html: boolean) {
 	return (
 		(html ? email.htmlBody : email.textBody)?.flatMap((part) => {
@@ -144,8 +270,8 @@ export function plainText(email: Email) {
 	);
 	for (const item of result.querySelectorAll("br,p,div,li,tr,blockquote,h1,h2,h3"))
 		item.after("\n");
-	for (const item of result.querySelectorAll("button"))
-		if (item.title !== item.textContent) item.after(` <${item.title}>`);
+	for (const item of result.querySelectorAll<HTMLElement>("a,button"))
+		if (item.title && item.title !== item.textContent) item.after(` <${item.title}>`);
 	return result.textContent?.trim() || "";
 }
 
@@ -212,7 +338,7 @@ function foldMarkup(el: HTMLElement, markers: WeakMap<Node, Marker>, email: Emai
 			marker = undefined;
 		const block = /^(?:p|div|li|br|hr|h[1-6]|blockquote|table|pre)$/.test(tag);
 		if (block) current = undefined;
-		if (node.nodeType === Node.TEXT_NODE || tag === "button" || tag === "hr") {
+		if (node.nodeType === Node.TEXT_NODE || tag === "a" || tag === "button" || tag === "hr") {
 			const text = node.textContent ?? "";
 			if (!current && (text.trim() || marker === "rule")) {
 				current = { text: "", marker, node };
@@ -245,7 +371,7 @@ function foldMarkup(el: HTMLElement, markers: WeakMap<Node, Marker>, email: Emai
 	fold(el, tail);
 }
 
-export function body(email: Email) {
+export function body(email: Email, client?: Pick<Client, "blobUrl">) {
 	const el = document.createElement("div");
 	el.className = "message-body";
 	const html = parts(email, true);
@@ -258,12 +384,47 @@ export function body(email: Email) {
 		selected[0] &&
 		selected[0].value.length < 256_000 &&
 		canFold(email);
+	const cidMap = new Map<string, Attachment>();
+	for (const part of email.attachments ?? []) {
+		if (part.cid) cidMap.set(normalizeCid(part.cid), part);
+	}
+	const images: ImageContext = { cidMap, client, remotePlaceholders: [] };
 	if (useHtml) {
 		const markers = fold ? new WeakMap<Node, Marker>() : undefined;
-		el.append(markup(html.map((p) => p.value).join("\n"), markers));
+		el.append(markup(html.map((p) => p.value).join("\n"), markers, images));
 		if (markers) foldMarkup(el, markers, email);
 	}
-	if (!el.textContent?.trim()) {
+	if (images.remotePlaceholders.length > 0) {
+		const bar = document.createElement("div");
+		bar.className = "remote-images-bar";
+		const count = images.remotePlaceholders.length;
+		const label = document.createElement("span");
+		label.textContent =
+			count === 1
+				? "1 remote image hidden for privacy."
+				: `${count} remote images hidden for privacy.`;
+		const loadBtn = document.createElement("button");
+		loadBtn.type = "button";
+		loadBtn.className = "text";
+		loadBtn.textContent = "Load remote images";
+		loadBtn.onclick = () => {
+			for (const slot of images.remotePlaceholders) {
+				const src = slot.dataset.src;
+				if (!src || !slot.isConnected) continue;
+				const img = document.createElement("img");
+				img.className = "inline-image";
+				img.referrerPolicy = "no-referrer";
+				img.loading = "lazy";
+				img.alt = slot.dataset.alt || "";
+				img.src = src;
+				slot.replaceWith(img);
+			}
+			bar.remove();
+		};
+		bar.append(label, loadBtn);
+		el.prepend(bar);
+	}
+	if (!el.textContent?.trim() && !el.querySelector("img")) {
 		el.replaceChildren();
 		el.classList.add("plain");
 		const text = plainText(email) || email.preview || "This message has no text.";

@@ -12,6 +12,9 @@
 	font-size: 13px;
 	color: var(--muted);
 }
+.themes.appearance {
+	margin-top: 10px;
+}
 .themes button {
 	border-radius: 20px;
 	padding: 6px 18px;

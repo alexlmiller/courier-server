@@ -1,7 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { body } from "./body.js";
 import type { Client } from "./client.js";
-import { addNote, message, notes } from "./mail.js";
+import {
+	addCollaborationNote,
+	addNote,
+	collaboration,
+	deleteNote,
+	message,
+	notes,
+	remindIfNoReply,
+	unsubscribe,
+	updateNote,
+} from "./mail.js";
 import { cancelSend, type Mode } from "./send.js";
 import type { Address, Email } from "./types.js";
 import { button, dateLabel, el, menu, notify, report } from "./ui.js";
@@ -80,6 +90,15 @@ function files(client: Client, email: Email) {
 	return container;
 }
 
+function manualUnsubscribeUrl(header: string | null | undefined): string | null {
+	if (!header) return null;
+	for (const match of header.matchAll(/<([^<>]+)>/g)) {
+		const raw = match[1]?.trim();
+		if (raw && /^https:\/\//i.test(raw)) return raw;
+	}
+	return null;
+}
+
 function renderMessage(reader: Reader, email: Email, open: boolean) {
 	const from = email.from?.[0];
 	const item = el("details", "message");
@@ -118,7 +137,59 @@ function renderMessage(reader: Reader, email: Email, open: boolean) {
 			if (reader.client.readOnly) controls.hidden = true;
 			else if (full.keywords.$draft)
 				controls.append(button("Edit draft", () => reader.write("draft", full), "text"));
-			else
+			else {
+				const listUnsub = full["header:List-Unsubscribe:asText"];
+				if (listUnsub && reader.client.has("unsubscribe")) {
+					const already = !!full.keywords["courier-unsubscribed"];
+					const unsubBtn = button(
+						already ? "Unsubscribed" : "Unsubscribe",
+						async () => {
+							unsubBtn.disabled = true;
+							try {
+								const res = await unsubscribe(reader.client, full.id);
+								if (res.status === "accepted") {
+									full.keywords["courier-unsubscribed"] = true;
+									unsubBtn.textContent = "Unsubscribed";
+									notify("Unsubscribed");
+									reader.refresh();
+								} else if (res.status === "manual") {
+									const url = manualUnsubscribeUrl(listUnsub);
+									if (url && confirm(`Open sender's unsubscribe page?\n\n${url}`)) {
+										window.open(url, "_blank", "noopener,noreferrer");
+									} else {
+										notify("This sender requires manual unsubscribe.");
+									}
+									unsubBtn.disabled = false;
+								} else {
+									notify("One-click unsubscribe unavailable for this message.");
+									unsubBtn.disabled = false;
+								}
+							} catch (err) {
+								report(err);
+								unsubBtn.disabled = false;
+							}
+						},
+						"text unsub-btn",
+					);
+					if (already) unsubBtn.disabled = true;
+					controls.append(unsubBtn);
+				}
+				const remindMenu = () => {
+					const pick = (days: number, label: string) => () => {
+						const until = new Date(Date.now() + days * 86_400_000).toISOString();
+						void remindIfNoReply(reader.client, reader.match.threadId, until)
+							.then(() => {
+								notify(`Will remind if no reply (${label})`);
+								reader.refresh();
+							})
+							.catch(report);
+					};
+					menu("Remind me if no reply", [
+						{ name: "In 2 days", run: pick(2, "in 2 days") },
+						{ name: "In 5 days", run: pick(5, "in 5 days") },
+						{ name: "In 1 week", run: pick(7, "in 1 week") },
+					]);
+				};
 				controls.append(
 					button("Reply", () => reader.write("reply", full), "tiny", "reply"),
 					button(
@@ -127,11 +198,21 @@ function renderMessage(reader: Reader, email: Email, open: boolean) {
 							menu("Message actions", [
 								{ name: "Reply all", run: () => reader.write("all", full) },
 								{ name: "Forward", run: () => reader.write("forward", full) },
+								...(reader.client.has("snooze")
+									? [
+											{
+												name: "Remind me if no reply…",
+												image: "clock" as const,
+												run: remindMenu,
+											},
+										]
+									: []),
 							]),
 						"tiny",
 						"more",
 					),
 				);
+			}
 			content.replaceChildren(el("div", "details-line", details, controls));
 			for (const fact of full.triage?.keyFacts ?? []) {
 				if (fact.kind === "code") {
@@ -149,7 +230,7 @@ function renderMessage(reader: Reader, email: Email, open: boolean) {
 				}
 			}
 			if (full.duplicateOf) content.append(el("p", "hint", "Possible duplicate delivery"));
-			content.append(body(full), files(reader.client, full));
+			content.append(body(full, reader.client), files(reader.client, full));
 			loaded = true;
 			if (item.open) reader.seen(email);
 		} catch (error) {
@@ -173,6 +254,7 @@ export function hasPendingNotes() {
 async function privateNotes(reader: Reader, container: HTMLElement) {
 	const { client, match } = reader;
 	const items = await notes(client, match.threadId);
+	if (!container.isConnected) return;
 	const area = el("textarea");
 	area.placeholder = "Add a private note…";
 	area.setAttribute("aria-label", "Private note");
@@ -204,16 +286,168 @@ async function privateNotes(reader: Reader, container: HTMLElement) {
 	const editor = el("details", "note-editor", el("summary", "", "Add private note"), area, submit);
 	editor.open = !!area.value;
 	container.replaceChildren(
-		...items.map((note) =>
-			el(
-				"div",
-				"note",
-				el("small", "", `Private note · ${dateLabel(note.updated)}`),
-				el("div", "", note.body),
-			),
-		),
+		...items.map((note) => {
+			const card = el("div", "note");
+			const bodyNode = el("div", "note-body", note.body);
+			const editBtn = button(
+				"Edit",
+				() => {
+					const editArea = el("textarea");
+					editArea.value = note.body;
+					editArea.rows = 2;
+					editArea.setAttribute("aria-label", "Edit private note");
+					const saveBtn = button(
+						"Save",
+						async () => {
+							saveBtn.disabled = true;
+							try {
+								await updateNote(client, note.id, editArea.value);
+								await privateNotes(reader, container);
+							} catch (err) {
+								report(err);
+								saveBtn.disabled = false;
+							}
+						},
+						"primary",
+					);
+					const cancelBtn = button("Cancel", () => void privateNotes(reader, container), "text");
+					bodyNode.replaceChildren(editArea, el("div", "note-edit-actions", saveBtn, cancelBtn));
+					editArea.focus();
+				},
+				"text",
+			);
+			const delBtn = button(
+				"Delete",
+				async () => {
+					if (!confirm("Delete this private note?")) return;
+					delBtn.disabled = true;
+					try {
+						await deleteNote(client, note.id);
+						notify("Note deleted");
+						await privateNotes(reader, container);
+					} catch (err) {
+						report(err);
+						delBtn.disabled = false;
+					}
+				},
+				"text",
+			);
+			card.append(
+				el(
+					"div",
+					"note-head",
+					el("small", "", `Private note · ${dateLabel(note.updated)}`),
+					el("div", "note-actions", editBtn, delBtn),
+				),
+				bodyNode,
+			);
+			return card;
+		}),
 		editor,
 	);
+}
+
+async function sharedNotes(reader: Reader, container: HTMLElement) {
+	const { client, match } = reader;
+	const data = await collaboration(client, match.threadId);
+	if (!data || !container.isConnected) return;
+	const { members, canPost, thread } = data;
+	const wrap = el("div", "collab");
+	const badges: HTMLElement[] = [];
+	if (thread.needsYou) badges.push(el("span", "collab-badge mention", "Mentioned you"));
+	if (thread.replyBy)
+		badges.push(el("span", "collab-badge", `Replied by ${thread.replyBy.replace(/^.*:/, "")}`));
+	if (thread.draftBy)
+		badges.push(el("span", "collab-badge", `Draft by ${thread.draftBy.replace(/^.*:/, "")}`));
+	if (badges.length) wrap.append(el("div", "collab-meta", ...badges));
+
+	for (const n of thread.notes) {
+		const who = n.author.replace(/^.*:/, "");
+		const noteEl = el(
+			"div",
+			"note shared-note",
+			el(
+				"div",
+				"note-head",
+				el("small", "", `${who} · ${dateLabel(new Date(n.at).toISOString())}`),
+				n.mentions.length
+					? el("small", "mention-list", n.mentions.map((m) => `@${m}`).join(" "))
+					: el("span"),
+			),
+			el("div", "note-body", n.body),
+		);
+		wrap.append(noteEl);
+	}
+
+	if (canPost) {
+		const chosen = new Set<string>();
+		const area = el("textarea");
+		area.placeholder = "Add a team note (visible to shared inbox members)…";
+		area.setAttribute("aria-label", "Team note");
+		area.rows = 2;
+		const key = `collab:${match.threadId}`;
+		area.value = pendingNotes.get(key) ?? "";
+		area.oninput = () => {
+			if (area.value) pendingNotes.set(key, area.value);
+			else pendingNotes.delete(key);
+		};
+		const chips = el("div", "mention-chips");
+		for (const m of members) {
+			const chip = button(
+				`@${m}`,
+				() => {
+					if (chosen.has(m)) {
+						chosen.delete(m);
+						chip.setAttribute("aria-pressed", "false");
+					} else {
+						chosen.add(m);
+						chip.setAttribute("aria-pressed", "true");
+						if (!area.value.includes(`@${m}`)) {
+							area.value = `${area.value}${area.value && !area.value.endsWith(" ") ? " " : ""}@${m} `;
+							pendingNotes.set(key, area.value);
+						}
+						area.focus();
+					}
+				},
+				"mention-chip",
+			);
+			chip.setAttribute("aria-pressed", "false");
+			chips.append(chip);
+		}
+		const submit = button(
+			"Post team note",
+			async () => {
+				submit.disabled = true;
+				area.disabled = true;
+				try {
+					const mentions = members.filter(
+						(m) => chosen.has(m) || new RegExp(`@${m}\\b`, "i").test(area.value),
+					);
+					await addCollaborationNote(client, match.threadId, area.value, mentions);
+					pendingNotes.delete(key);
+					area.value = "";
+					await sharedNotes(reader, container);
+				} catch (err) {
+					report(err);
+				} finally {
+					submit.disabled = false;
+					area.disabled = false;
+				}
+			},
+			"primary",
+		);
+		const editor = el(
+			"details",
+			"note-editor",
+			el("summary", "", thread.notes.length ? "Add team note" : "Start team discussion"),
+			...(members.length ? [chips] : []),
+			area,
+			submit,
+		);
+		editor.open = !!area.value;
+		wrap.append(editor);
+	}
+	container.replaceChildren(wrap);
 }
 
 interface Submission {
@@ -286,15 +520,18 @@ export function statusRow(s: Submission, client: Client, draftsId: string, refre
 export function conversation(reader: Reader) {
 	const { client, match, emails, draftsId, refresh } = reader;
 	const note = el("section", "notes");
+	const collab = el("section", "notes");
 	const status = el("div", "statuses");
 	const result = el(
 		"section",
 		"conversation",
 		el("h1", "", match.subject || "(No subject)"),
 		note,
+		collab,
 		status,
 	);
 	if (client.has("thread-notes")) void privateNotes(reader, note).catch(report);
+	if (client.has("collaboration")) void sharedNotes(reader, collab).catch(report);
 	if (client.has("outbound") && client.has("submission"))
 		void delivery(client, match.threadId)
 			.then((rows) => {

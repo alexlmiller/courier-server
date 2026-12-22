@@ -4,6 +4,8 @@ import { connect } from "cloudflare:sockets";
 import { DurableObject } from "cloudflare:workers";
 import { ownerTokenHash, type Session, unauthorized } from "../auth";
 import {
+	type BackupEpochSummary,
+	listBackupEpochs,
 	loadLatestCheckpoint,
 	snapshotCheckpoint,
 	tableDigest,
@@ -80,8 +82,22 @@ import {
 import { findObjects } from "../jmap/objects";
 import { type Args, CORE_LIMITS, RequestError } from "../jmap/protocol";
 import { onNewMessage, runUnsnooze } from "../jmap/snooze";
-import { type BlockResult, blockSenders, ingestVerdict, ownAddresses } from "../jmap/spam";
+import {
+	type BlockResult,
+	blockSenders,
+	DEFAULT_RETENTION_DAYS,
+	ingestVerdict,
+	ownAddresses,
+	RETENTION_KEY,
+} from "../jmap/spam";
 import { ensureIdentities, type OutboxRow, type SubmissionContext } from "../jmap/submission";
+import {
+	getVacationResponse,
+	maybeEnqueueVacationReply,
+	runVacationReply,
+	type VacationReplyPayload,
+	type VacationResponse,
+} from "../jmap/vacation";
 import { MailcoreError, type ParsedEmail, parseEmail } from "../mailcore";
 import {
 	type AssertionInput,
@@ -99,13 +115,20 @@ import {
 } from "../passkeys";
 import { type AlertResult, apnsConfig, runAlert, type SharedAlert } from "../push/alert";
 import {
+	alertMinutes,
 	EVENT_ALERTS_VERSION,
 	rebuildEventAlerts,
 	runEventAlert,
 	runEventSnooze,
 } from "../push/event";
 import { type LoginAnchor, loginAnchors } from "../push/links";
-import { alertReason, override, senderOf, wantsEveryAlert } from "../push/policy";
+import {
+	alertReason,
+	override,
+	SENDER_OVERRIDES_KEY,
+	senderOf,
+	wantsEveryAlert,
+} from "../push/policy";
 import { notifySharedDevices } from "../push/shared";
 import { recordOpen, trackingHost } from "../tracking";
 import {
@@ -130,6 +153,7 @@ import {
 	type TriageEmbedPayload,
 	upsertTriage,
 } from "../triage";
+import { DEFAULT_DIGEST_HOUR_UTC, MARKETING_DIGEST_HOUR_KEY } from "../triage/digest";
 import {
 	ACTIVE_INBOX,
 	enableImportedContext,
@@ -175,6 +199,7 @@ import {
 	parseInbound,
 } from "./bounces";
 import {
+	ALERT_MINUTES_KEY,
 	bundleIds,
 	SEND_AS_KEY,
 	SMTP_ROUTES_KEY,
@@ -183,13 +208,16 @@ import {
 	smtpRoutes,
 } from "./config";
 import { type GcContinuation, type GcResult, runGc } from "./gc";
+import { HYBRID_KEY, hybridEnabled } from "./hybrid";
 import { queueSpamTraining, trainSpam } from "./hybrid-train";
 import { migrate } from "./migrations";
 import { reconcile, runSend, runSentCopy } from "./outbound";
 import {
 	applyPostTriageNewsletterRouting,
 	matchRoutingRule,
+	ROUTING_RULES_KEY,
 	type RouteForwardPayload,
+	type RoutingRule,
 	routingRules,
 	runRouteForward,
 } from "./routing";
@@ -216,7 +244,11 @@ import { accountStub, namedStub, objectName, sendSharedState } from "./stub";
  * A send that was in transport when the object was fenced (fence()): its attempt and that
  * attempt's result on the fenced object, null while it is still in transport there.
  */
-export type InTransport = { submissionId: string; attemptId: string; result: string | null };
+export type InTransport = {
+	submissionId: string;
+	attemptId: string;
+	result: string | null;
+};
 
 /**
  * A submission not yet sent (or whose send is in transport or unknown) that a fencing object
@@ -236,7 +268,12 @@ export type HandedSubmission = {
 	track: number;
 	trackingToken: string | null;
 	error: string | null;
-	recipients: { rcpt: string; state: string; smtpReply: string | null; updatedAt: number }[];
+	recipients: {
+		rcpt: string;
+		state: string;
+		smtpReply: string | null;
+		updatedAt: number;
+	}[];
 };
 
 /** What a fencing object hands to the object that takes over (acceptHandoffState()). */
@@ -271,7 +308,11 @@ class HandoffCycle extends Error {
 }
 
 /** A receipt that could not be ingested, not yet alerted. */
-export type ReceiptProblem = { receiptId: string; error: string | null; receivedAt: number };
+export type ReceiptProblem = {
+	receiptId: string;
+	error: string | null;
+	receivedAt: number;
+};
 
 /**
  * An accepted submission whose Sent copy job died: the message went out, but Sent has no copy.
@@ -344,7 +385,12 @@ const HANDOFF_PROGRESS_V = 2;
  * A generation's handoff progress: the ledger floor (null: nothing to hand over; absent: not read
  * yet) and the last key handed over.
  */
-type Progress = { v: number; gen: string; since: number | null; at: [number, string] | null };
+type Progress = {
+	v: number;
+	gen: string;
+	since: number | null;
+	at: [number, string] | null;
+};
 /** Submissions fence() hands over per call (each carries up to 50 recipients). */
 const HANDOFF_SUBMISSION_BATCH = 100;
 /** Most objects a forwarded grant check, revocation or forward outcome passes through. */
@@ -372,6 +418,7 @@ const PUSH_TYPES: DataType[] = [
 	"TrackingEvent",
 	"SpamRule",
 	"CalendarFeed",
+	"VacationResponse",
 ];
 
 type WsAttachment = {
@@ -566,6 +613,56 @@ export class AccountDO extends DurableObject<Env> {
 		this.requireLive();
 		return readMailboxHealth(this.store, this.ctx.storage.sql.databaseSize);
 	}
+	async mailboxHealthDetail() {
+		this.requireLive();
+		const counts = readMailboxHealth(this.store, this.ctx.storage.sql.databaseSize);
+		const unknownForwards =
+			this.store.one<{ n: number }>(
+				"SELECT COUNT(*) AS n FROM route_delivery WHERE status='unknown' AND dismissed_at IS NULL",
+			)?.n ?? 0;
+		const sql = this.ctx.storage.sql;
+		const latestEpoch =
+			sql.exec<{ value: string }>("SELECT value FROM meta WHERE key = 'epoch'").toArray()[0]
+				?.value ?? null;
+		const ckptAt = Number(getState(sql, "last_checkpoint_at") ?? 0);
+		const replicaAt = Number(getState(sql, "replica_ok_at") ?? 0);
+		const backupMs = Math.max(ckptAt, replicaAt);
+		return {
+			...counts,
+			unknownForwards,
+			latestEpoch,
+			lastBackupAt: backupMs > 0 ? new Date(backupMs).toISOString() : null,
+		};
+	}
+	async retryDeadJobs(): Promise<{ requeued: number }> {
+		this.requireLive();
+		const now = Date.now();
+		const requeued = this.store.tx(() => {
+			// Never auto-retry ambiguous outbound sends/forwards; only safe background jobs.
+			const rows = this.store.all<{ id: number }>(
+				"UPDATE job SET state = 'pending', due_at = ?, attempts = 0, last_error = NULL, lease_until = NULL WHERE state = 'dead' AND kind NOT IN ('send', 'route-forward', 'vacation-reply') RETURNING id",
+				now,
+			);
+			return rows.length;
+		});
+		if (requeued > 0) this.armAlarm();
+		return { requeued };
+	}
+	async backupEpochs(): Promise<{
+		currentEpoch: string | null;
+		lastBackupAt: string | null;
+		epochs: BackupEpochSummary[];
+	}> {
+		const sql = this.ctx.storage.sql;
+		const currentEpoch =
+			sql.exec<{ value: string }>("SELECT value FROM meta WHERE key = 'epoch'").toArray()[0]
+				?.value ?? null;
+		const ckptAt = Number(getState(sql, "last_checkpoint_at") ?? 0);
+		const epochs = await listBackupEpochs(this.env.BLOBS);
+		const lastBackupAt =
+			ckptAt > 0 ? new Date(ckptAt).toISOString() : (epochs[0]?.lastBackupAt ?? null);
+		return { currentEpoch, lastBackupAt, epochs };
+	}
 	/** The browser sees the count and a short-lived approval for this exact batch, never its IDs. */
 	async mailboxRepair(
 		operator: string,
@@ -651,9 +748,13 @@ export class AccountDO extends DurableObject<Env> {
 	/** ownerTokenHash(JMAP_TOKEN): owner sockets opened with another token are closed. */
 	private ownerHash: string | null = null;
 	/** In-memory cache of the short-lived Google OAuth access token for calendar sync. */
-	private googleTokenCache: { current: GoogleAccessTokenCache | null } = { current: null };
+	private googleTokenCache: { current: GoogleAccessTokenCache | null } = {
+		current: null,
+	};
 	/** The same for connected accounts, by `cal_account.id`. */
 	private googleTokenCaches = new Map<string, { current: GoogleAccessTokenCache | null }>();
+	/** Short-lived single-use tickets allowing browser WebSockets to authenticate without headers. */
+	private wsTickets = new Map<string, { actor: Actor; session: Session; expiresAt: number }>();
 
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
@@ -768,7 +869,10 @@ export class AccountDO extends DurableObject<Env> {
 			if (getState(sql, "dav_bounds_pending") === "1" || store.meta("dav_bounds_v") !== boundsV) {
 				store.run("DELETE FROM job WHERE kind = 'davbounds' AND state = 'pending'");
 				if (store.one(STALE_BOUNDS, BOUNDS_VERSION)) {
-					store.enqueueJob("davbounds", Date.now(), { after: "", v: BOUNDS_VERSION });
+					store.enqueueJob("davbounds", Date.now(), {
+						after: "",
+						v: BOUNDS_VERSION,
+					});
 					armed = true;
 				}
 				store.setMeta("dav_bounds_v", boundsV);
@@ -1231,7 +1335,12 @@ export class AccountDO extends DurableObject<Env> {
 					: Number.MIN_SAFE_INTEGER;
 			if (!current()) return [];
 			// A concurrent fence that read the floor first wins: its batches are already on the target.
-			p = progress() ?? { v: HANDOFF_PROGRESS_V, gen: generation, since, at: null };
+			p = progress() ?? {
+				v: HANDOFF_PROGRESS_V,
+				gen: generation,
+				since,
+				at: null,
+			};
 			setState(sql, "handoff_progress", JSON.stringify(p));
 		}
 		// Keys before submissions: a handed-over submission's key lands in the target's ledger
@@ -1294,7 +1403,11 @@ export class AccountDO extends DurableObject<Env> {
 					),
 				}),
 			);
-			await to.acceptHandoffState({ revoked: [], idempotency: [], submissions });
+			await to.acceptHandoffState({
+				revoked: [],
+				idempotency: [],
+				submissions,
+			});
 			handedOver.push(...rows.map((r) => r.id));
 			if (rows.length < HANDOFF_SUBMISSION_BATCH) break;
 			afterId = rows.at(-1)?.id as string;
@@ -1551,6 +1664,9 @@ export class AccountDO extends DurableObject<Env> {
 			if (thread && triage) recordTriage(store, emailId, thread.t, triage, !head, own);
 			if (thread && !verdict.junk && !head) {
 				onNewMessage(store, thread.t);
+				if (!bounce.matched && String(this.env.SEND_ENABLED) === "true") {
+					maybeEnqueueVacationReply(store, parsed, receipt, own, Date.now());
+				}
 				const autoDisposing = matchedRule && matchedRule.dispose !== "keep";
 				if (matchedRule?.forwardTo) {
 					store.enqueueJob("route-forward", Date.now(), {
@@ -1987,11 +2103,18 @@ export class AccountDO extends DurableObject<Env> {
 		if (this.mode() === "fenced")
 			return {
 				status: 503,
-				body: { type: "about:blank", status: 503, detail: "account moved; retry" },
+				body: {
+					type: "about:blank",
+					status: 503,
+					detail: "account moved; retry",
+				},
 			};
 		this.requireLive(readOnly);
 		if (this.grantRevoked(actor))
-			return { status: 401, body: { type: "about:blank", status: 401, detail: "grant revoked" } };
+			return {
+				status: 401,
+				body: { type: "about:blank", status: 401, detail: "grant revoked" },
+			};
 		if (readOnly) return this.runAdmitted(body, actor, methods);
 		// A fence in progress refuses the request before any method runs; one admitted before it
 		// runs to the end here, and the fence waits for it (fence()).
@@ -2000,7 +2123,11 @@ export class AccountDO extends DurableObject<Env> {
 				recordAudit(this.store, actor, methods, [], "account moving; request refused");
 			return {
 				status: 503,
-				body: { type: "about:blank", status: 503, detail: "account moved; retry" },
+				body: {
+					type: "about:blank",
+					status: 503,
+					detail: "account moved; retry",
+				},
 			};
 		}
 		let finish = () => {};
@@ -2033,7 +2160,11 @@ export class AccountDO extends DurableObject<Env> {
 			handoff.moved = true;
 			throw new Error("account moved during the request; retry");
 		});
-		const moved = { type: "about:blank", status: 503, detail: "account moved; retry" };
+		const moved = {
+			type: "about:blank",
+			status: 503,
+			detail: "account moved; retry",
+		};
 		let error: string | null = null;
 		try {
 			const req = validateRequest(body);
@@ -2085,7 +2216,10 @@ export class AccountDO extends DurableObject<Env> {
 			error = e instanceof Error ? e.message : String(e);
 			if (handoff.moved) return { status: 503, body: moved };
 			if (e instanceof RequestError)
-				return { status: e.status, body: { type: e.type, status: e.status, detail: e.detail } };
+				return {
+					status: e.status,
+					body: { type: e.type, status: e.status, detail: e.detail },
+				};
 			throw e;
 		} finally {
 			// Only a live object writes: a read-only request also runs on a quarantined restore, and
@@ -2106,16 +2240,45 @@ export class AccountDO extends DurableObject<Env> {
 	// -------------------------------------------------------------------------------------------
 	// WebSocket (RFC 8887), hibernatable
 
+	async issueWsTicket(actor: Actor, session: Session): Promise<string> {
+		this.requireLive();
+		if (!this.sessionValid(session, actor)) throw new Error("unauthorized");
+		const now = Date.now();
+		for (const [k, v] of this.wsTickets) {
+			if (v.expiresAt <= now) this.wsTickets.delete(k);
+		}
+		if (this.wsTickets.size >= 64) {
+			const oldest = this.wsTickets.keys().next().value;
+			if (oldest) this.wsTickets.delete(oldest);
+		}
+		const bytes = crypto.getRandomValues(new Uint8Array(24));
+		let bin = "";
+		for (const b of bytes) bin += String.fromCharCode(b);
+		const ticket = btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+		this.wsTickets.set(ticket, { actor, session, expiresAt: now + 30_000 });
+		return ticket;
+	}
+
 	override async fetch(request: Request): Promise<Response> {
 		if (this.mode()) return new Response("Not the live object", { status: 503 });
-		// The JMAP route authenticated the caller and names it in these headers; without them the
-		// socket is refused rather than treated as the owner. Checked, with the grant's revocation,
-		// before the Upgrade header and before the socket is accepted.
+		// The JMAP route authenticated the caller and names it in these headers, OR the browser
+		// presented a single-use ticket from POST /jmap/ws-ticket. Checked, with the grant's
+		// revocation, before the Upgrade header and before the socket is accepted.
+		let actor: Actor;
+		let session: Session;
 		const actorHeader = request.headers.get("x-actor");
 		const sessionHeader = request.headers.get("x-session");
-		if (!actorHeader || !sessionHeader) return unauthorized();
-		const actor = JSON.parse(actorHeader) as Actor;
-		const session = JSON.parse(sessionHeader) as Session;
+		if (actorHeader && sessionHeader) {
+			actor = JSON.parse(actorHeader) as Actor;
+			session = JSON.parse(sessionHeader) as Session;
+		} else {
+			const ticket = new URL(request.url).searchParams.get("ticket");
+			const entry = ticket ? this.wsTickets.get(ticket) : undefined;
+			if (ticket) this.wsTickets.delete(ticket);
+			if (!entry || entry.expiresAt <= Date.now()) return unauthorized();
+			actor = entry.actor;
+			session = entry.session;
+		}
 		if (!this.sessionValid(session, actor)) return unauthorized();
 		if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
 			return new Response("Expected WebSocket", { status: 426 });
@@ -2256,7 +2419,9 @@ export class AccountDO extends DurableObject<Env> {
 			};
 		} catch (e) {
 			// Anything else comes from malformed input (atob, WebCrypto).
-			return { error: e instanceof PasskeyError ? e.message : "bad passkey response" };
+			return {
+				error: e instanceof PasskeyError ? e.message : "bad passkey response",
+			};
 		}
 	}
 
@@ -2336,7 +2501,10 @@ export class AccountDO extends DurableObject<Env> {
 	): Promise<{ tokenId: string; accessClientId: string } | null> {
 		this.requireLive();
 		return this.store.tx(() => {
-			const prev = this.store.one<{ token_id: string; access_client_id: string }>(
+			const prev = this.store.one<{
+				token_id: string;
+				access_client_id: string;
+			}>(
 				"SELECT token_id, access_client_id FROM device_access_token WHERE client_id = ?",
 				clientId,
 			);
@@ -2355,7 +2523,10 @@ export class AccountDO extends DurableObject<Env> {
 				Date.now(),
 			);
 			if (!prev || prev.token_id === tokenId) return null;
-			const retired = { tokenId: prev.token_id, accessClientId: prev.access_client_id };
+			const retired = {
+				tokenId: prev.token_id,
+				accessClientId: prev.access_client_id,
+			};
 			this.queueToken(retired);
 			return retired;
 		});
@@ -2409,13 +2580,23 @@ export class AccountDO extends DurableObject<Env> {
 	 * when it last did.
 	 */
 	async agents(): Promise<{
-		keys: { id: string; name: string; createdAt: string; lastUsedAt: string | null }[];
+		keys: {
+			id: string;
+			name: string;
+			createdAt: string;
+			lastUsedAt: string | null;
+		}[];
 		signIns: { who: string; lastUsedAt: string }[];
 	}> {
 		this.requireLive(true);
 		const iso = (ms: number | null) => (ms == null ? null : new Date(ms).toISOString());
 		const keys = this.store
-			.all<{ id: string; name: string; created_at: number; last_used_at: number | null }>(
+			.all<{
+				id: string;
+				name: string;
+				created_at: number;
+				last_used_at: number | null;
+			}>(
 				`SELECT k.id, k.name, k.created_at, s.last_used_at FROM agent_key k
 				 LEFT JOIN agent_seen s ON s.agent = 'key:' || k.id
 				 WHERE k.revoked_at IS NULL ORDER BY k.created_at`,
@@ -2430,7 +2611,10 @@ export class AccountDO extends DurableObject<Env> {
 			.all<{ agent: string; last_used_at: number }>(
 				"SELECT agent, last_used_at FROM agent_seen WHERE agent LIKE 'access:%' ORDER BY last_used_at DESC",
 			)
-			.map((r) => ({ who: r.agent.slice(7), lastUsedAt: iso(r.last_used_at) as string }));
+			.map((r) => ({
+				who: r.agent.slice(7),
+				lastUsedAt: iso(r.last_used_at) as string,
+			}));
 		return { keys, signIns };
 	}
 
@@ -2491,7 +2675,10 @@ export class AccountDO extends DurableObject<Env> {
 		);
 		if (!row) return null;
 		this.store.run("DELETE FROM device_access_token WHERE client_id = ?", clientId);
-		const retired = { tokenId: row.token_id, accessClientId: row.access_client_id };
+		const retired = {
+			tokenId: row.token_id,
+			accessClientId: row.access_client_id,
+		};
 		this.queueToken(retired);
 		return retired;
 	}
@@ -2811,7 +2998,12 @@ export class AccountDO extends DurableObject<Env> {
 			// in this pass (unfence() rearms the alarm).
 			if (!current()) break;
 			const job = store.tx(() => {
-				const j = store.one<{ id: number; kind: string; payload: string; attempts: number }>(
+				const j = store.one<{
+					id: number;
+					kind: string;
+					payload: string;
+					attempts: number;
+				}>(
 					`SELECT id, kind, payload, attempts FROM job WHERE state = 'pending' AND due_at <= ? ${kinds} ORDER BY due_at LIMIT 1`,
 					Date.now(),
 				);
@@ -2904,7 +3096,12 @@ export class AccountDO extends DurableObject<Env> {
 				ehlo: new URL(this.env.PUBLIC_ORIGIN).hostname,
 			},
 			...(this.env.TRACKING_HMAC_KEY
-				? { tracking: { key: this.env.TRACKING_HMAC_KEY, host: trackingHost(this.env) } }
+				? {
+						tracking: {
+							key: this.env.TRACKING_HMAC_KEY,
+							host: trackingHost(this.env),
+						},
+					}
 				: {}),
 		};
 		switch (kind) {
@@ -3114,6 +3311,16 @@ export class AccountDO extends DurableObject<Env> {
 				this.broadcast();
 				return ok;
 			}
+			case "vacation-reply": {
+				return runVacationReply(
+					{
+						store: this.store,
+						...(this.env.EMAIL ? { email: this.env.EMAIL } : {}),
+						sendEnabled: String(this.env.SEND_ENABLED) === "true",
+					},
+					payload as unknown as VacationReplyPayload,
+				);
+			}
 			case "itip":
 				await runItipOut(
 					{
@@ -3140,7 +3347,9 @@ export class AccountDO extends DurableObject<Env> {
 					String(payload.after ?? ""),
 				);
 				if (next !== null)
-					this.store.enqueueJob("event-alert-rebuild", Date.now(), { after: next });
+					this.store.enqueueJob("event-alert-rebuild", Date.now(), {
+						after: next,
+					});
 				return true;
 			}
 			case "itip-hold": {
@@ -3177,7 +3386,10 @@ export class AccountDO extends DurableObject<Env> {
 					const invite = m?.state === "applied" && m.method === "REQUEST" && !payload.quiet;
 					const alert = invite ? "invite" : payload.kind;
 					if (alert)
-						this.store.enqueueJob("alert", Date.now(), { emailId: payload.emailId, kind: alert });
+						this.store.enqueueJob("alert", Date.now(), {
+							emailId: payload.emailId,
+							kind: alert,
+						});
 				}
 				return true;
 			case "feed":
@@ -3229,7 +3441,12 @@ export class AccountDO extends DurableObject<Env> {
 			case "google-cal-push": {
 				const result = await runGoogleCalPush(
 					this.googleDeps(),
-					payload as { collectionId: string; uid: string; seq: number; deleted: boolean },
+					payload as {
+						collectionId: string;
+						uid: string;
+						seq: number;
+						deleted: boolean;
+					},
 				);
 				if (result === "reconnect") return Date.now();
 				if (result) this.broadcast();
@@ -3349,7 +3566,10 @@ export class AccountDO extends DurableObject<Env> {
 		const requeue: string[] = [];
 		for (const r of stuck) {
 			if (r.sweeps >= RECEIPT_MAX_SWEEPS) continue;
-			const msg: IngestMessage = { receiptId: r.id, accountId: store.accountId };
+			const msg: IngestMessage = {
+				receiptId: r.id,
+				accountId: store.accountId,
+			};
 			try {
 				await this.env.INGEST_QUEUE.send(msg);
 			} catch (e) {
@@ -4096,9 +4316,11 @@ export class AccountDO extends DurableObject<Env> {
 	}
 
 	/** Records a delivery lifecycle event (POST /admin/delivery-event) and notices bounces in Inbox. */
-	async recordDeliveryEvent(
-		event: DeliveryEventInput,
-	): Promise<{ updated: boolean; submissionId: string | null; noticeEmailId: string | null }> {
+	async recordDeliveryEvent(event: DeliveryEventInput): Promise<{
+		updated: boolean;
+		submissionId: string | null;
+		noticeEmailId: string | null;
+	}> {
 		this.requireLive();
 		const generation = getState(this.ctx.storage.sql, "handoff_gen");
 		const res = await applyDeliveryEvent(
@@ -4178,7 +4400,10 @@ export class AccountDO extends DurableObject<Env> {
 	> {
 		const token = await googleTokenFor(this.googleDeps(), accountId);
 		const res = await fetch(`${GOOGLE_CALENDAR_API}/users/me/calendarList?maxResults=250`, {
-			headers: { authorization: `Bearer ${token}`, accept: "application/json" },
+			headers: {
+				authorization: `Bearer ${token}`,
+				accept: "application/json",
+			},
 			signal: AbortSignal.timeout(20_000),
 		});
 		if (!res.ok) throw new Error(`http-${res.status}`);
@@ -4226,6 +4451,29 @@ export class AccountDO extends DurableObject<Env> {
 		return id;
 	}
 
+	/** Renames or recolors a calendar collection (PUT /admin/api/calendars/:id). */
+	async updateCalendar(
+		id: string,
+		patch: { name?: string; color?: string | null },
+	): Promise<{ id: string; name: string; color: string | null } | null> {
+		this.requireLive();
+		const store = this.store;
+		const updated = store.tx(() =>
+			new DavHandler(store, store.accountId).updateServerCalendar(id, patch),
+		);
+		if (updated) this.broadcast();
+		return updated;
+	}
+
+	/** Deletes a plain server calendar (DELETE /admin/api/calendars/:id). */
+	async deleteCalendar(id: string): Promise<"deleted" | "notFound" | "managed" | "last"> {
+		this.requireLive();
+		const store = this.store;
+		const status = store.tx(() => new DavHandler(store, store.accountId).deleteServerCalendar(id));
+		if (status === "deleted") this.broadcast();
+		return status;
+	}
+
 	async calendarConflictData(id: string): Promise<string | null> {
 		return (
 			this.store.one<{ local_ics: string | null }>(
@@ -4242,12 +4490,22 @@ export class AccountDO extends DurableObject<Env> {
 
 	/** Everything the admin page's Calendar section shows (GET /admin/api/calendar). */
 	async calendarAdmin(): Promise<{
-		conflicts: { id: string; calendar: string; uid: string; at: number; edited: number }[];
+		conflicts: {
+			id: string;
+			calendar: string;
+			uid: string;
+			at: number;
+			edited: number;
+		}[];
 		calendars: SyncCalendar[];
 		accounts: CalendarAccountView[];
 		rules: SyncRuleView[];
 		mirrors: GoogleCalendarSyncView[];
+		feedsEnabled: boolean;
+		calendarAlertMinutes: number | null;
+		calendarAlertSettingId: string | null;
 	}> {
+		const alertObj = findObjects(this.store, "Setting", "key", ALERT_MINUTES_KEY)[0];
 		return {
 			conflicts: this.store.all(
 				"SELECT id,collection_id AS calendar,uid,at,local_ics IS NOT NULL AS edited FROM google_cal_conflict ORDER BY at DESC LIMIT 25",
@@ -4256,6 +4514,9 @@ export class AccountDO extends DurableObject<Env> {
 			accounts: listAccounts(this.store),
 			rules: listRules(this.store),
 			mirrors: listGoogleSyncs(this.store),
+			feedsEnabled: !!this.env.FEED_URL_KEY,
+			calendarAlertMinutes: alertMinutes(this.store),
+			calendarAlertSettingId: typeof alertObj?.id === "string" ? alertObj.id : null,
 		};
 	}
 
@@ -4290,7 +4551,7 @@ export class AccountDO extends DurableObject<Env> {
 		return deleteGoogleSync(this.store, collectionId);
 	}
 
-	/** Everything the admin page's Mail > Addresses tab shows (GET /admin/api/mail). */
+	/** Everything the admin page's Mail section shows (GET /admin/api/mail). */
 	async mailAdmin(): Promise<{
 		sendAs: string[];
 		sendAsSettingId: string | null;
@@ -4301,10 +4562,64 @@ export class AccountDO extends DurableObject<Env> {
 		envServers: EnvSmtpServerView[];
 		sealEnabled: boolean;
 		sendEnabled: boolean;
+		identities: {
+			id: string;
+			name: string;
+			email: string;
+			textSignature: string;
+			htmlSignature: string;
+		}[];
+		vacation: VacationResponse;
+		hybridSpam: boolean;
+		hybridSpamSettingId: string | null;
+		spamRetentionDays: number;
+		spamRetentionSettingId: string | null;
+		senderOverrides: Record<string, "alert" | "quiet">;
+		senderOverridesSettingId: string | null;
+		routingRules: RoutingRule[];
+		routingRulesSettingId: string | null;
+		unknownForwards: number;
+		forwards: {
+			emailId: string;
+			ruleId: string;
+			destination: string;
+			at: number;
+			subject: string | null;
+			sender: string | null;
+		}[];
 	}> {
 		const sendAsObj = findObjects(this.store, "Setting", "key", SEND_AS_KEY)[0];
 		const routesObj = findObjects(this.store, "Setting", "key", SMTP_ROUTES_KEY)[0];
+		const hybridObj = findObjects(this.store, "Setting", "key", HYBRID_KEY)[0];
+		const retentionObj = findObjects(this.store, "Setting", "key", RETENTION_KEY)[0];
+		const overridesObj = findObjects(this.store, "Setting", "key", SENDER_OVERRIDES_KEY)[0];
+		const routingObj = findObjects(this.store, "Setting", "key", ROUTING_RULES_KEY)[0];
 		const routes = smtpRoutes(this.store);
+		const allowed = this.allowedSenders();
+		ensureIdentities(this.store, allowed);
+		const identities = this.store
+			.all<{
+				id: string;
+				name: string;
+				email: string;
+				text_signature: string;
+				html_signature: string;
+			}>("SELECT id, name, email, text_signature, html_signature FROM identity ORDER BY rowid")
+			.filter((row) => allowed.includes(row.email.toLowerCase()))
+			.map((row) => ({
+				id: row.id,
+				name: row.name,
+				email: row.email,
+				textSignature: row.text_signature,
+				htmlSignature: row.html_signature,
+			}));
+		const rawOverrides =
+			overridesObj?.value &&
+			typeof overridesObj.value === "object" &&
+			!Array.isArray(overridesObj.value)
+				? (overridesObj.value as Record<string, "alert" | "quiet">)
+				: {};
+		const forwards = this.unknownForwards();
 		return {
 			sendAs: sendAs(this.store, this.env.ALLOWED_SENDERS),
 			sendAsSettingId: typeof sendAsObj?.id === "string" ? sendAsObj.id : null,
@@ -4315,6 +4630,19 @@ export class AccountDO extends DurableObject<Env> {
 			envServers: listEnvSmtpSecrets(this.env as unknown as Record<string, unknown>, routes),
 			sealEnabled: !!this.env.MAIL_SMTP_KEY,
 			sendEnabled: String(this.env.SEND_ENABLED) === "true",
+			identities,
+			vacation: getVacationResponse(this.store),
+			hybridSpam: hybridEnabled(this.store),
+			hybridSpamSettingId: typeof hybridObj?.id === "string" ? hybridObj.id : null,
+			spamRetentionDays:
+				typeof retentionObj?.value === "number" ? retentionObj.value : DEFAULT_RETENTION_DAYS,
+			spamRetentionSettingId: typeof retentionObj?.id === "string" ? retentionObj.id : null,
+			senderOverrides: rawOverrides,
+			senderOverridesSettingId: typeof overridesObj?.id === "string" ? overridesObj.id : null,
+			routingRules: routingRules(this.store),
+			routingRulesSettingId: typeof routingObj?.id === "string" ? routingObj.id : null,
+			unknownForwards: forwards.total,
+			forwards: forwards.items,
 		};
 	}
 
@@ -4353,7 +4681,11 @@ export class AccountDO extends DurableObject<Env> {
 	async testSmtpServer(
 		raw: Record<string, unknown>,
 		id?: string,
-	): Promise<{ ok: boolean; error: string | null; server: SmtpServerView | null }> {
+	): Promise<{
+		ok: boolean;
+		error: string | null;
+		server: SmtpServerView | null;
+	}> {
 		this.requireLive();
 		const routes = smtpRoutes(this.store);
 		let route: SmtpRoute;
@@ -4371,7 +4703,11 @@ export class AccountDO extends DurableObject<Env> {
 			if ("error" in resolved) {
 				const existing = getSmtpServer(this.store, id, routes);
 				if (existing) recordSmtpTest(this.store, id, false, resolved.error, Date.now());
-				return { ok: false, error: resolved.error, server: getSmtpServer(this.store, id, routes) };
+				return {
+					ok: false,
+					error: resolved.error,
+					server: getSmtpServer(this.store, id, routes),
+				};
 			}
 			route = resolved.route;
 			password = resolved.password;
@@ -4418,7 +4754,10 @@ export class AccountDO extends DurableObject<Env> {
 				recordId = id;
 			}
 		} else {
-			const checked = validateSmtpServerInput(raw, { requireName: false, requirePassword: true });
+			const checked = validateSmtpServerInput(raw, {
+				requireName: false,
+				requirePassword: true,
+			});
 			if ("error" in checked) return { ok: false, error: checked.error, server: null };
 			route = {
 				host: checked.value.host,
@@ -4454,6 +4793,34 @@ export class AccountDO extends DurableObject<Env> {
 		};
 	}
 
+	unknownForwards(): {
+		total: number;
+		items: {
+			emailId: string;
+			ruleId: string;
+			destination: string;
+			at: number;
+			subject: string | null;
+			sender: string | null;
+		}[];
+	} {
+		const items = this.store.all<{
+			emailId: string;
+			ruleId: string;
+			destination: string;
+			at: number;
+			subject: string | null;
+			sender: string | null;
+		}>(
+			"SELECT d.email_id AS emailId,d.rule_id AS ruleId,d.destination,d.attempted_at AS at,substr(e.subject,1,250) AS subject,e.from_addr AS sender FROM route_delivery d JOIN email e ON e.id=d.email_id WHERE d.status='unknown' AND d.dismissed_at IS NULL ORDER BY d.attempted_at LIMIT 50",
+		);
+		const total =
+			this.store.one<{ n: number }>(
+				"SELECT count(*) AS n FROM route_delivery WHERE status='unknown' AND dismissed_at IS NULL",
+			)?.n ?? 0;
+		return { total, items };
+	}
+
 	async dismissForward(
 		emailId: string,
 		ruleId: string,
@@ -4474,6 +4841,18 @@ export class AccountDO extends DurableObject<Env> {
 		);
 	}
 
+	async dismissAllForwards(): Promise<{ dismissed: number }> {
+		this.requireLive();
+		const dismissed = this.store.tx(() => {
+			const rows = this.store.all<{ n: number }>(
+				"UPDATE route_delivery SET dismissed_at=? WHERE status='unknown' AND dismissed_at IS NULL RETURNING 1 AS n",
+				Date.now(),
+			);
+			return rows.length;
+		});
+		return { dismissed };
+	}
+
 	/** Everything the admin page's Mail > Sorting tab shows (GET /admin/api/sorting). */
 	async sortingAdmin(): Promise<{
 		settingId: string | null;
@@ -4486,6 +4865,8 @@ export class AccountDO extends DurableObject<Env> {
 		presets: SplitDef[];
 		aiEnabled: boolean;
 		privateDomains: string[];
+		digestHourUtc: number;
+		digestHourSettingId: string | null;
 		unknownForwards: number;
 		forwards: {
 			emailId: string;
@@ -4503,7 +4884,9 @@ export class AccountDO extends DurableObject<Env> {
 		recent: ClassificationLogEntry[];
 	}> {
 		const setting = findObjects(this.store, "Setting", "key", SERVER_SPLITS_KEY)[0];
+		const digestObj = findObjects(this.store, "Setting", "key", MARKETING_DIGEST_HOUR_KEY)[0];
 		const splits = activeSplits(this.store);
+		const fwd = this.unknownForwards();
 		return {
 			settingId: typeof setting?.id === "string" ? setting.id : null,
 			settingState: this.store.state("Setting"),
@@ -4518,13 +4901,11 @@ export class AccountDO extends DurableObject<Env> {
 			starterVersion: STARTER_VERSION,
 			presets: starterPresets(),
 			privateDomains: [...collectPrivateDomains(this.store)].sort(),
-			forwards: this.store.all(
-				"SELECT d.email_id AS emailId,d.rule_id AS ruleId,d.destination,d.attempted_at AS at,substr(e.subject,1,250) AS subject,e.from_addr AS sender FROM route_delivery d JOIN email e ON e.id=d.email_id WHERE d.status='unknown' AND d.dismissed_at IS NULL ORDER BY d.attempted_at LIMIT 25",
-			),
-			unknownForwards:
-				this.store.one<{ n: number }>(
-					"SELECT count(*) AS n FROM route_delivery WHERE status='unknown' AND dismissed_at IS NULL",
-				)?.n ?? 0,
+			digestHourUtc:
+				typeof digestObj?.value === "number" ? digestObj.value : DEFAULT_DIGEST_HOUR_UTC,
+			digestHourSettingId: typeof digestObj?.id === "string" ? digestObj.id : null,
+			forwards: fwd.items,
+			unknownForwards: fwd.total,
 			model: this.env.TRIAGE_AI_MODEL?.trim() || DEFAULT_TRIAGE_AI_MODEL,
 			aiStatus: decisionStatus(this.store),
 			dailyBudgetUsed: dailyAiBudgetUsed(this.store),
@@ -4721,7 +5102,11 @@ export class AccountDO extends DurableObject<Env> {
 					report = await this.unfence(self, true);
 				}
 				await d.cancelled(change);
-				return { cancelled: true, inTransport: report.sending, handedOver: report.handedOver };
+				return {
+					cancelled: true,
+					inTransport: report.sending,
+					handedOver: report.handedOver,
+				};
 			}
 			const { sending, handedOver } = await this.fence(name);
 			const result = await next.activate(grants, change);
@@ -4941,9 +5326,11 @@ export function rebuildCorrespondents(store: Store, allowedSenders: string[]): v
 			}
 		}
 	}
-	for (const r of store.all<{ address: string; first_at: number; last_at: number }>(
-		"SELECT address, first_at, last_at FROM correspondent",
-	)) {
+	for (const r of store.all<{
+		address: string;
+		first_at: number;
+		last_at: number;
+	}>("SELECT address, first_at, last_at FROM correspondent")) {
 		const w = want.get(r.address);
 		if (!w) store.run("DELETE FROM correspondent WHERE address = ?", r.address);
 		else if (w.first === r.first_at && w.last === r.last_at) want.delete(r.address);

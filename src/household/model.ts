@@ -111,7 +111,12 @@ export const action = z.discriminatedUnion("op", [
 		valueJSON: z.string().max(65536).describe("JSON-encoded setting value"),
 		state: z.string().max(100),
 	}),
-	z.strictObject({ op: z.literal("account"), id, address, login: address.optional() }),
+	z.strictObject({
+		op: z.literal("account"),
+		id,
+		address,
+		login: address.optional(),
+	}),
 	z.strictObject({
 		op: z.literal("sharedInbox"),
 		id,
@@ -138,8 +143,16 @@ export const action = z.discriminatedUnion("op", [
 		member: id,
 		role: z.enum([...memberRoles, "remove"]),
 	}),
-	z.strictObject({ op: z.literal("suspend"), account: id, suspended: z.boolean() }),
-	z.strictObject({ op: z.literal("role"), account: id, role: z.enum(["admin", "member"]) }),
+	z.strictObject({
+		op: z.literal("suspend"),
+		account: id,
+		suspended: z.boolean(),
+	}),
+	z.strictObject({
+		op: z.literal("role"),
+		account: id,
+		role: z.enum(["admin", "member"]),
+	}),
 	z.strictObject({
 		op: z.literal("access"),
 		add: z.array(address),
@@ -148,9 +161,16 @@ export const action = z.discriminatedUnion("op", [
 	}),
 	z.strictObject({ op: z.literal("signOut") }),
 	z.strictObject({ op: z.literal("apps"), links: appLinks }),
-	z.strictObject({ op: z.literal("routing"), catchAll: id.nullable(), plus: z.boolean() }),
+	z.strictObject({
+		op: z.literal("routing"),
+		catchAll: id.nullable(),
+		plus: z.boolean(),
+	}),
 	z.strictObject({ op: z.literal("sending"), enabled: z.boolean() }),
-	z.strictObject({ op: z.literal("clients"), protocols: z.array(service).max(3) }),
+	z.strictObject({
+		op: z.literal("clients"),
+		protocols: z.array(service).max(3),
+	}),
 	z.strictObject({
 		op: z.literal("password"),
 		name: z.string().trim().min(1).max(70),
@@ -169,7 +189,11 @@ export const action = z.discriminatedUnion("op", [
 		agent: z.string().regex(/^key:[a-zA-Z0-9_-]{1,128}$/),
 		role: z.enum(["member", "operator", "none"]),
 	}),
-	z.strictObject({ op: z.literal("secret"), key: secretKey, remove: z.boolean() }),
+	z.strictObject({
+		op: z.literal("secret"),
+		key: secretKey,
+		remove: z.boolean(),
+	}),
 	z.strictObject({ op: z.literal("activate"), account: id, target: id }),
 ]);
 export type Action = z.infer<typeof action>;
@@ -187,7 +211,12 @@ export type Mailbox = {
 	members: Record<string, Role>;
 	object: string;
 };
-export type PublicBox = { id: string; address: string; role: Role; members?: string[] };
+export type PublicBox = {
+	id: string;
+	address: string;
+	role: Role;
+	members?: string[];
+};
 export type AgentShare = {
 	member: string;
 	agent: string;
@@ -240,7 +269,13 @@ export type State = {
 	plus: boolean;
 	sending: boolean;
 	protocols: Protocol[];
-	passwords: { id: string; hash: string; name: string; owner: string; protocols: Protocol[] }[];
+	passwords: {
+		id: string;
+		hash: string;
+		name: string;
+		owner: string;
+		protocols: Protocol[];
+	}[];
 	services: Record<string, { id: string; agent?: string }>;
 	delegates: Record<string, "operator" | "member">;
 	secrets: Record<string, string>;
@@ -253,6 +288,7 @@ export type State = {
 		version: number;
 		account?: string;
 		role?: "admin" | "member";
+		detail?: string;
 	}[];
 };
 export const household = (env: Env) => env.OPERATING_MODE === "household";
@@ -347,7 +383,11 @@ export async function crypt(key: string, label: string, value: string, open = fa
 		const data = Uint8Array.from(atob(value), (x) => x.charCodeAt(0));
 		return new TextDecoder().decode(
 			await crypto.subtle.decrypt(
-				{ name: "AES-GCM", iv: data.slice(0, 12), additionalData: enc.encode(label) },
+				{
+					name: "AES-GCM",
+					iv: data.slice(0, 12),
+					additionalData: enc.encode(label),
+				},
 				k,
 				data.slice(12),
 			),

@@ -16,7 +16,10 @@ import { MAX_RAW } from "./items";
 import { CONTENT, SCRIPT, STYLE } from "./ui";
 
 // Mounted after requireSettingsLogin. Identity and account are resolved by the worker.
-export const googleRoutes = new Hono<{ Bindings: Env; Variables: { adminWho: string } }>();
+export const googleRoutes = new Hono<{
+	Bindings: Env;
+	Variables: { adminWho: string };
+}>();
 googleRoutes.use("/admin/google/*", async (c, next) => {
 	if (!c.get("adminWho")) return c.text("Sign in first", 403);
 	c.header("cache-control", "no-store");
@@ -140,6 +143,28 @@ googleRoutes.post("/admin/google/purge/:operation", async (c) => {
 		return c.text("Refresh and check the source status.", 409);
 	}
 });
+googleRoutes.post("/admin/google/exceptions/dismiss", async (c) => {
+	const body = await post(c.req.raw, 4096);
+	if (!body) return c.text("Invalid request", 400);
+	if (body.all === true) {
+		return c.json(
+			await accountStub(c.env).googleMember({
+				kind: "dismiss-exception",
+				all: true,
+			}),
+		);
+	}
+	if (typeof body.source !== "string" || typeof body.remoteId !== "string") {
+		return c.text("source and remoteId are required", 400);
+	}
+	return c.json(
+		await accountStub(c.env).googleMember({
+			kind: "dismiss-exception",
+			source: body.source,
+			remoteId: body.remoteId,
+		}),
+	);
+});
 googleRoutes.post("/admin/google/takeout", async (c) => {
 	const data = await post(c.req.raw, Math.ceil((MAX_RAW * 4) / 3) + 64);
 	if (typeof data?.message !== "string") return c.text("Expected one base64 message", 400);
@@ -151,7 +176,10 @@ googleRoutes.post("/admin/google/takeout", async (c) => {
 	}
 	if (!raw.length || raw.length > MAX_RAW) return c.text("Check the message size", 413);
 	try {
-		const result = await accountStub(c.env).googleMember({ kind: "takeout", raw });
+		const result = await accountStub(c.env).googleMember({
+			kind: "takeout",
+			raw,
+		});
 		return c.json(result, "status" in result && result.status === "unreadable" ? 422 : 200);
 	} catch {
 		return c.text("Import paused. Retry with the same file.", 503);

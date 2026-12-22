@@ -13,6 +13,18 @@ export function canFold(
 	);
 }
 
+/** True when link text looks like a URL for a different host, or uses punycode (phishing cue). */
+export function suspiciousLink(url: URL, text: string): boolean {
+	if (url.hostname.toLowerCase().includes("xn--")) return true;
+	const trimmed = text.trim();
+	const shown = /^https?:\/\/([^/\s]+)/i.exec(trimmed);
+	if (shown?.[1]) {
+		const shownHost = shown[1].toLowerCase().replace(/:\d+$/, "");
+		if (shownHost && shownHost !== url.hostname.toLowerCase()) return true;
+	}
+	return false;
+}
+
 export type Marker = "quote" | "signature" | "attribution" | "outlook" | "blockquote" | "rule";
 export interface Line {
 	text: string;

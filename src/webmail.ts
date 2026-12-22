@@ -26,7 +26,7 @@ webmailRoutes.get("/webmail/*", (c) => {
 			"default-src 'none'",
 			"script-src 'self'",
 			"style-src 'self'",
-			"img-src 'self'",
+			"img-src 'self' blob: https:",
 			"connect-src 'self'",
 			"base-uri 'none'",
 			"form-action 'none'",

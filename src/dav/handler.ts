@@ -176,8 +176,19 @@ type Target =
 	| { type: "root" }
 	| { type: "principal" }
 	| { type: "home"; kind: Kind }
-	| { type: "collection"; kind: Kind; slug: string; col: Collection | undefined }
-	| { type: "object"; kind: Kind; slug: string; col: Collection | undefined; name: string }
+	| {
+			type: "collection";
+			kind: Kind;
+			slug: string;
+			col: Collection | undefined;
+	  }
+	| {
+			type: "object";
+			kind: Kind;
+			slug: string;
+			col: Collection | undefined;
+			name: string;
+	  }
 	| { type: "schedule"; box: ScheduleBox }
 	| { type: "unknown" };
 
@@ -525,7 +536,9 @@ export class DavHandler {
 					[key(spec.ns, spec.descriptionProp)]: escapeXml(col.description),
 					[key(spec.ns, "max-resource-size")]: String(MAX_RESOURCE_BYTES),
 					...(col.kind === "calendar"
-						? { [key(NS.CALDAV, "max-attendees-per-instance")]: String(MAX_ATTENDEES) }
+						? {
+								[key(NS.CALDAV, "max-attendees-per-instance")]: String(MAX_ATTENDEES),
+							}
 						: {}),
 					[key(NS.DAV, "sync-token")]: token,
 					[key(NS.CS, "getctag")]: token,
@@ -606,7 +619,13 @@ export class DavHandler {
 		expand: Range | null = null,
 		memo?: ExpandMemo,
 	): string {
-		const target: Target = { type: "object", kind: col.kind, slug: col.slug, col, name: o.name };
+		const target: Target = {
+			type: "object",
+			kind: col.kind,
+			slug: col.slug,
+			col,
+			name: o.name,
+		};
 		const dataKey = key(KINDS[col.kind].ns, KINDS[col.kind].dataProp);
 		const path = `${this.colPath(col)}${o.name}`;
 		let data = o.data;
@@ -713,7 +732,12 @@ export class DavHandler {
 						out.push(
 							this.propResponse(
 								this.colPath(col),
-								this.props({ type: "collection", kind: col.kind, slug: col.slug, col }),
+								this.props({
+									type: "collection",
+									kind: col.kind,
+									slug: col.slug,
+									col,
+								}),
 								wanted,
 							),
 						);
@@ -748,7 +772,11 @@ export class DavHandler {
 		const spec = KINDS[col.kind];
 		const root = parseXml(req.body);
 		const results: { k: string; ok: boolean }[] = [];
-		const updates: { display_name?: string; description?: string; color?: string | null } = {};
+		const updates: {
+			display_name?: string;
+			description?: string;
+			color?: string | null;
+		} = {};
 		for (const action of root.children) {
 			const remove = action.ns === NS.DAV && action.name === "remove";
 			for (const p of child(action, NS.DAV, "prop")?.children ?? []) {
@@ -865,7 +893,11 @@ export class DavHandler {
 			col.kind === "calendar" ? "supported-calendar-data" : "supported-address-data";
 		if (!spec.contentTypes.includes(type)) return davError(403, spec.ns, dataError);
 		let uid: string;
-		let fields: { component: string | null; start: number | null; end: number | null } = {
+		let fields: {
+			component: string | null;
+			start: number | null;
+			end: number | null;
+		} = {
 			component: null,
 			start: null,
 			end: null,
@@ -937,7 +969,11 @@ export class DavHandler {
 		uid: string,
 		data: string,
 		existing: DavObject | undefined,
-		fields: { component: string | null; start: number | null; end: number | null },
+		fields: {
+			component: string | null;
+			start: number | null;
+			end: number | null;
+		},
 		now: number,
 	): number {
 		const spec = KINDS[col.kind];
@@ -1213,6 +1249,64 @@ export class DavHandler {
 		return this.collection("calendar", slug)?.id ?? null;
 	}
 
+	/** Renames or recolors a calendar collection by id (admin page). Call inside a tx. */
+	updateServerCalendar(
+		id: string,
+		patch: { name?: string; color?: string | null },
+	): { id: string; name: string; color: string | null } | null {
+		this.ensureDefaults();
+		const col = this.store.one<Collection>(
+			`SELECT ${COLS} FROM dav_collection WHERE id = ? AND kind = 'calendar'`,
+			id,
+		);
+		if (!col) return null;
+		const nextName = patch.name !== undefined ? patch.name : col.display_name;
+		const nextColor = patch.color !== undefined ? patch.color : col.color;
+		const seq = this.store.change("Calendar", col.id, "u");
+		this.store.run(
+			"UPDATE dav_collection SET display_name = ?, color = ?, seq = ? WHERE id = ?",
+			nextName,
+			nextColor,
+			seq,
+			col.id,
+		);
+		return { id: col.id, name: nextName, color: nextColor };
+	}
+
+	/**
+	 * Deletes a plain server calendar by id (admin page). Refuses feeds, Google mirrors, and the
+	 * last remaining plain server calendar. Call inside a tx.
+	 */
+	deleteServerCalendar(id: string): "deleted" | "notFound" | "managed" | "last" {
+		this.ensureDefaults();
+		const col = this.store.one<Collection>(
+			`SELECT ${COLS} FROM dav_collection WHERE id = ? AND kind = 'calendar'`,
+			id,
+		);
+		if (!col) return "notFound";
+		if (
+			col.feed_id ||
+			col.mirror_readonly ||
+			this.store.one("SELECT 1 AS x FROM google_cal_sync WHERE collection_id = ?", col.id)
+		) {
+			return "managed";
+		}
+		const serverCount =
+			this.store.one<{ n: number }>(
+				`SELECT COUNT(*) AS n FROM dav_collection c
+				 WHERE c.kind = 'calendar' AND c.feed_id IS NULL
+				   AND NOT EXISTS (SELECT 1 FROM google_cal_sync g WHERE g.collection_id = c.id)`,
+			)?.n ?? 0;
+		if (serverCount <= 1) return "last";
+		for (const o of this.objects(col)) this.destroyObject(col, o);
+		const seq = this.store.change("Calendar", col.id, "d");
+		this.store.tombstone("Calendar", col.id, null, seq);
+		this.store.run("DELETE FROM dav_gone WHERE collection_id = ?", col.id);
+		forgetCalendar(this.store, col.id);
+		this.store.run("DELETE FROM dav_collection WHERE id = ?", col.id);
+		return "deleted";
+	}
+
 	// ---------------------------------------------------------------------------------------
 	// Google Calendar sync helpers (src/dav/google-sync.ts). Call each inside a tx.
 
@@ -1235,7 +1329,12 @@ export class DavHandler {
 				seq,
 				existing.id,
 			);
-			return { ...existing, display_name: name, color: color ?? existing.color, seq };
+			return {
+				...existing,
+				display_name: name,
+				color: color ?? existing.color,
+				seq,
+			};
 		}
 		const count = this.store.one<{ n: number }>("SELECT COUNT(*) AS n FROM dav_collection")?.n ?? 0;
 		if (count >= MAX_COLLECTIONS) return null;
@@ -1375,7 +1474,12 @@ export class DavHandler {
 		for (const col of this.collections("calendar"))
 			for (const o of this.candidates(col, xml).filter(filter)) {
 				const recurring = recurs(o.data);
-				const item = { calendar: col.slug, name: o.name, etag: this.etag(o), recurring };
+				const item = {
+					calendar: col.slug,
+					name: o.name,
+					etag: this.etag(o),
+					recurring,
+				};
 				try {
 					out.push({ ...item, ics: expandData(o.data, range, memo) });
 				} catch (e) {
@@ -1408,7 +1512,12 @@ export class DavHandler {
 	}[] {
 		const words = query.toLowerCase().split(/\s+/).filter(Boolean).slice(0, 10);
 		if (!words.length) return [];
-		const rows = this.store.all<{ slug: string; name: string; uid: string; data: string }>(
+		const rows = this.store.all<{
+			slug: string;
+			name: string;
+			uid: string;
+			data: string;
+		}>(
 			`SELECT c.slug, o.name, o.uid, o.data FROM dav_object o
 			 JOIN dav_collection c ON c.id = o.collection_id
 			 WHERE c.kind = 'calendar' AND o.component = 'VEVENT'
@@ -1424,7 +1533,13 @@ export class DavHandler {
 		for (const r of rows) {
 			const hit = matchEvent(r.data, words);
 			if (!hit) continue;
-			out.push({ calendar: r.slug, name: r.name, uid: r.uid, ...hit, recurring: recurs(r.data) });
+			out.push({
+				calendar: r.slug,
+				name: r.name,
+				uid: r.uid,
+				...hit,
+				recurring: recurs(r.data),
+			});
 			if (out.length >= limit) break;
 		}
 		return out;
@@ -1438,7 +1553,12 @@ export class DavHandler {
 	/** Sets our PARTSTAT on the event with this UID, which sends a REPLY (RFC 6638). */
 	respond(uid: string, status: string): DavResponse {
 		this.ensureDefaults();
-		const found = this.store.one<{ slug: string; name: string; data: string; seq: number }>(
+		const found = this.store.one<{
+			slug: string;
+			name: string;
+			data: string;
+			seq: number;
+		}>(
 			"SELECT c.slug, o.name, o.data, o.seq FROM dav_object o JOIN dav_collection c ON c.id = o.collection_id WHERE c.kind = 'calendar' AND c.feed_id IS NULL AND o.uid = ? AND NOT EXISTS(SELECT 1 FROM google_cal_sync WHERE collection_id=c.id AND mode='read-only') LIMIT 1",
 			uid,
 		);
@@ -1456,7 +1576,10 @@ export class DavHandler {
 		return this.handle({
 			method: "PUT",
 			path: `${this.home("calendar")}${found.slug}/${found.name}`,
-			headers: { "content-type": "text/calendar", "if-match": this.etag(found) },
+			headers: {
+				"content-type": "text/calendar",
+				"if-match": this.etag(found),
+			},
 			body: writeCal(cal),
 		});
 	}
@@ -1485,7 +1608,10 @@ export class DavHandler {
 				emailId,
 			);
 			if (seen)
-				return { action: seen.state === "ignored" ? "ignore" : "applied", detail: seen.detail };
+				return {
+					action: seen.state === "ignored" ? "ignore" : "applied",
+					detail: seen.detail,
+				};
 		}
 		const now = Date.now();
 		let uid = "";
@@ -1608,7 +1734,12 @@ export class DavHandler {
 	private itipHistory(uid: string, sender: string): History {
 		const h: History = { cancels: new Map(), replies: new Map() };
 		// CANCEL rows with an empty sender predate per-organizer rows; they still count.
-		for (const r of this.store.all<{ method: string; rid: string; seq: number; dtstamp: string }>(
+		for (const r of this.store.all<{
+			method: string;
+			rid: string;
+			seq: number;
+			dtstamp: string;
+		}>(
 			"SELECT method, rid, sequence AS seq, dtstamp FROM itip_revision WHERE uid = ? AND (sender = ? OR (method = 'CANCEL' AND sender = '')) ORDER BY sender, rid",
 			uid,
 			sender,
@@ -1866,7 +1997,10 @@ function objectName(uid: string): string {
 }
 
 /** The bounds stored for calendar data, as saveObject computes them. Null when unreadable. */
-function storedBounds(data: string): { start: number | null; end: number | null } {
+function storedBounds(data: string): {
+	start: number | null;
+	end: number | null;
+} {
 	const info = readICal(data);
 	return typeof info === "string" ? { start: null, end: null } : exactBounds(data, info);
 }
@@ -1917,7 +2051,10 @@ export function rebuildBounds(store: Store, after: string, budget = REBUILD_BYTE
 				BOUNDS_VERSION,
 			);
 		if (last !== after)
-			store.enqueueJob("davbounds", Date.now(), { after: last, v: BOUNDS_VERSION });
+			store.enqueueJob("davbounds", Date.now(), {
+				after: last,
+				v: BOUNDS_VERSION,
+			});
 	});
 }
 
@@ -2028,7 +2165,11 @@ export function recurs(data: string): boolean {
  * The VEVENTs, VTODOs and VJOURNALs of an object: how many, whether any has an EXDATE, and whether
  * any is a VTODO with DUE and no DTSTART.
  */
-function itemShape(data: string): { items: number; exdate: boolean; dueOnly: boolean } {
+function itemShape(data: string): {
+	items: number;
+	exdate: boolean;
+	dueOnly: boolean;
+} {
 	let depth = 0;
 	let kind = "";
 	let items = 0;

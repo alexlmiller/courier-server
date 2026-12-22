@@ -956,6 +956,11 @@ CREATE TABLE household_activity(seq INTEGER PRIMARY KEY, actor TEXT, at INTEGER 
 		thread_id TEXT NOT NULL, member TEXT NOT NULL, note_id TEXT NOT NULL,
 		PRIMARY KEY(thread_id,member)
 	) STRICT;`,
+	// Dedup log for JMAP VacationResponse auto-replies (at most once per sender per 7 days).
+	`CREATE TABLE IF NOT EXISTS vacation_sent (
+		sender TEXT PRIMARY KEY,
+		sent_at INTEGER NOT NULL
+	) STRICT;`,
 ];
 
 /** Applies pending migrations inside one transaction. Returns the new version. */

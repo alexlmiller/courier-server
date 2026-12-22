@@ -224,8 +224,10 @@ describe("passkey assertions", () => {
 			const store = new Store(state.storage, "alex");
 			const a = await authenticator();
 			await registerPasskey(store, RP, await a.register(newChallenge(store, "register")));
+			const b = await authenticator();
+			await registerPasskey(store, RP, await b.register(newChallenge(store, "register")), a.id);
 			const consent = await consentDigest("h");
-			// Deleted while the signature is being checked.
+			// Deleted while the signature is being checked (a second passkey keeps the account unlocked).
 			const deleted = verifyPasskey(
 				store,
 				RP,
@@ -236,8 +238,6 @@ describe("passkey assertions", () => {
 			await expect(deleted).rejects.toThrow(/unknown passkey/);
 
 			// Another assertion moved the counter on in the meantime.
-			const b = await authenticator();
-			await registerPasskey(store, RP, await b.register(newChallenge(store, "register")));
 			const raced = verifyPasskey(
 				store,
 				RP,

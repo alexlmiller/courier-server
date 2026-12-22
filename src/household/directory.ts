@@ -2,6 +2,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { parseRelay } from "../push/envelope";
 import {
+	type Action,
 	accountRole,
 	action,
 	actionScope,
@@ -60,7 +61,14 @@ export class DirectoryDO extends DurableObject<Env> {
 			owner,
 			version: 1,
 			accounts: {
-				[owner]: { id: owner, address, login, object: owner, members: {}, suspended: false },
+				[owner]: {
+					id: owner,
+					address,
+					login,
+					object: owner,
+					members: {},
+					suspended: false,
+				},
 			},
 			aliases: { [address]: { id: owner, sendAs: true } },
 			catchAll: null,
@@ -159,7 +167,11 @@ export class DirectoryDO extends DurableObject<Env> {
 		)
 			return null;
 		const protocols = p.protocols.filter((k) => !client || s.protocols.includes(k));
-		return { ...sessionFor(s, p.owner), operator: false, app: { id: p.id, protocols } };
+		return {
+			...sessionFor(s, p.owner),
+			operator: false,
+			app: { id: p.id, protocols },
+		};
 	}
 	async resolve(recipient: string): Promise<string | null> {
 		const s = this.state();
@@ -203,7 +215,11 @@ export class DirectoryDO extends DurableObject<Env> {
 		if (shared.login || shared.suspended || !Object.hasOwn(shared.members, id)) return null;
 		const person = box(s, id);
 		if (!person.login || person.suspended) return null;
-		return { id, object: person.object, epoch: s.pushEpochs?.[`${account}:${id}`] ?? 0 };
+		return {
+			id,
+			object: person.object,
+			epoch: s.pushEpochs?.[`${account}:${id}`] ?? 0,
+		};
 	}
 	async sharedAlertMembers(account: string) {
 		const s = this.state();
@@ -567,10 +583,17 @@ export class DirectoryDO extends DurableObject<Env> {
 		);
 		this.mutate(s, c);
 		if (op.op === "password" && hash)
-			s.passwords.push({ id: c.id, name: op.name, owner: person, protocols: op.protocols, hash });
+			s.passwords.push({
+				id: c.id,
+				name: op.name,
+				owner: person,
+				protocols: op.protocols,
+				hash,
+			});
 		if (op.op === "secret" && sealed) s.secrets[op.key] = sealed;
 		if (op.op === "activate") this.put("switch", c);
 		s.version++;
+		const detail = auditDetail(op);
 		s.audit = [
 			{
 				by: c.by,
@@ -579,6 +602,7 @@ export class DirectoryDO extends DurableObject<Env> {
 				at: Date.now(),
 				version: s.version,
 				...(op.op === "role" ? { account: op.account, role: op.role } : {}),
+				...(detail ? { detail } : {}),
 			},
 			...s.audit,
 		].slice(0, 100);
@@ -612,6 +636,7 @@ export class DirectoryDO extends DurableObject<Env> {
 			cancelled: true,
 			at: Date.now(),
 			version: s.version,
+			detail: `${c.action.account} → ${c.action.target}`,
 		});
 		s.audit = s.audit.slice(0, 100);
 		this.put("directory", s);
@@ -632,9 +657,67 @@ export class DirectoryDO extends DurableObject<Env> {
 		const data = await crypt(
 			this.key(),
 			key,
-			JSON.stringify({ ...s, passwords: [], services: {}, delegates: {}, agentShares: [] }),
+			JSON.stringify({
+				...s,
+				passwords: [],
+				services: {},
+				delegates: {},
+				agentShares: [],
+			}),
 		);
 		await this.env.BLOBS.put(key, data, { onlyIf: { etagDoesNotMatch: "*" } });
 		return key;
+	}
+}
+
+function auditDetail(op: Action): string | undefined {
+	switch (op.op) {
+		case "account":
+			return `${op.id} (${op.address})`;
+		case "sharedInbox":
+			return `${op.id} (${op.address}, ${op.members.length} ${op.members.length === 1 ? "member" : "members"})`;
+		case "alias":
+			return `${op.remove ? "removed " : ""}${op.address} → ${op.account}${!op.remove && op.sendAs ? " (send-as)" : ""}`;
+		case "share":
+			return `${op.member} ${op.role === "remove" ? "removed from" : `as ${op.role} on`} ${op.account}`;
+		case "suspend":
+			return `${op.suspended ? "suspended" : "restored"} ${op.account}`;
+		case "role":
+			return `${op.account} → ${op.role}`;
+		case "access":
+			return [
+				op.add.length ? `+${op.add.join(", ")}` : "",
+				op.remove.length ? `-${op.remove.join(", ")}` : "",
+			]
+				.filter(Boolean)
+				.join(" · ");
+		case "routing":
+			return `plus=${op.plus ? "on" : "off"}, catch-all=${op.catchAll ?? "off"}`;
+		case "sending":
+			return op.enabled ? "enabled" : "disabled";
+		case "clients":
+			return op.protocols.length ? op.protocols.join(", ") : "disabled";
+		case "apps":
+			return (
+				[op.links.testFlight ? "TestFlight" : "", op.links.source ? "source" : ""]
+					.filter(Boolean)
+					.join(", ") || "cleared"
+			);
+		case "secret":
+			return `${op.remove ? "removed" : "updated"} ${op.key}`;
+		case "activate":
+			return `${op.account} → ${op.target}`;
+		case "signOut":
+			return "all MCP sessions";
+		case "password":
+			return `${op.name} (${op.protocols.join(", ")})`;
+		case "revoke":
+			return `app password ${op.key.slice(0, 8)}`;
+		case "agentShare":
+			return `${op.agent} ${op.role} on ${op.account}`;
+		case "delegate":
+			return `${op.agent} → ${op.role}`;
+		case "setting":
+			return `${op.key}${op.reset ? " (reset)" : ""}`;
 	}
 }

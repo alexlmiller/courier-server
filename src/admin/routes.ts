@@ -13,8 +13,18 @@ import {
 } from "../access-provision";
 import { isDeliveryEventKind } from "../account/bounces";
 import { accountStub } from "../account/stub";
+import { mailboxHealthBreakdown } from "../household/health";
 import { directory, household } from "../household/model";
-import { CAP_CALENDAR, CAP_CORE, CAP_SETTINGS, CAP_TRIAGE } from "../jmap/protocol";
+import { mailbox } from "../household/runtime";
+import {
+	CAP_CALENDAR,
+	CAP_CORE,
+	CAP_SETTINGS,
+	CAP_SPAM,
+	CAP_SUBMISSION,
+	CAP_TRIAGE,
+	CAP_VACATION,
+} from "../jmap/protocol";
 import { type Bindings, listGrants, revokeGrant } from "../mcp/oauth";
 import type { AssertionInput, RegistrationInput } from "../passkeys";
 import { pushRoutes } from "../push/envelope";
@@ -62,23 +72,38 @@ const SECRETS: [keyof Env & string, string][] = [
  * signed-in mailbox owner, even for a server admin.
  */
 const ADMIN_METHODS =
-	/^(CalendarSyncRule\/(get|set|preview)|CalendarAccount\/(get|set)|GoogleCalendarSync\/(get|set)|Setting\/(get|query|set)|Triage\/(previewSplits|retriage|classifications))$/;
+	/^(CalendarSyncRule\/(get|set|preview)|CalendarAccount\/(get|set)|CalendarFeed\/(get|query|set)|GoogleCalendarSync\/(get|set)|Setting\/(get|query|set)|SpamRule\/(get|query|set)|Identity\/(get|set)|VacationResponse\/(get|set)|ReplyOwed\/(get|query|set)|Triage\/(previewSplits|retriage|classifications))$/;
 
 adminRoutes.get("/admin/", (c) =>
-	c.body(page(c.env), 200, { ...SECURITY, "content-type": "text/html; charset=utf-8" }),
+	c.body(page(c.env), 200, {
+		...SECURITY,
+		"content-type": "text/html; charset=utf-8",
+	}),
 );
 adminRoutes.get("/admin", (c) => c.redirect("/admin/", 308));
 adminRoutes.get("/admin/shell.js", (c) =>
-	c.body(SHELL_JS, 200, { ...SECURITY, "content-type": "text/javascript; charset=utf-8" }),
+	c.body(SHELL_JS, 200, {
+		...SECURITY,
+		"content-type": "text/javascript; charset=utf-8",
+	}),
 );
 adminRoutes.get("/admin/shell.css", (c) =>
-	c.body(SHELL_CSS, 200, { ...SECURITY, "content-type": "text/css; charset=utf-8" }),
+	c.body(SHELL_CSS, 200, {
+		...SECURITY,
+		"content-type": "text/css; charset=utf-8",
+	}),
 );
 adminRoutes.get("/admin/app.js", (c) =>
-	c.body(ADMIN_JS, 200, { ...SECURITY, "content-type": "text/javascript; charset=utf-8" }),
+	c.body(ADMIN_JS, 200, {
+		...SECURITY,
+		"content-type": "text/javascript; charset=utf-8",
+	}),
 );
 adminRoutes.get("/admin/app.css", (c) =>
-	c.body(ADMIN_CSS, 200, { ...SECURITY, "content-type": "text/css; charset=utf-8" }),
+	c.body(ADMIN_CSS, 200, {
+		...SECURITY,
+		"content-type": "text/css; charset=utf-8",
+	}),
 );
 
 adminRoutes.get("/admin/server-qr.svg", (c) => {
@@ -115,17 +140,105 @@ adminRoutes.delete("/admin/api/calendar-conflicts/:id", async (c) => {
 	await accountStub(c.env).dismissCalendarConflict(c.req.param("id"));
 	return c.body(null, 204, SECURITY);
 });
+adminRoutes.get("/admin/api/forwards/unknown", async (c) =>
+	c.json(await accountStub(c.env).unknownForwards(), 200, SECURITY),
+);
 adminRoutes.post("/admin/api/forwards/dismiss", async (c) => {
 	const b = await c.req.json().catch(() => null);
+	if (b?.all === true) {
+		return c.json(await accountStub(c.env).dismissAllForwards(), 200, SECURITY);
+	}
+	const at = typeof b?.at === "number" ? b.at : b?.attemptedAt;
 	if (
 		typeof b?.emailId !== "string" ||
 		typeof b.ruleId !== "string" ||
 		typeof b.destination !== "string" ||
-		!Number.isSafeInteger(b.at)
+		!Number.isSafeInteger(at)
 	)
 		return c.text("bad JSON", 400, SECURITY);
-	await accountStub(c.env).dismissForward(b.emailId, b.ruleId, b.destination, b.at);
+	await accountStub(c.env).dismissForward(b.emailId, b.ruleId, b.destination, at);
 	return c.body(null, 204, SECURITY);
+});
+adminRoutes.post("/admin/api/jobs/retry-dead", async (c) => {
+	const body = (await c.req.json().catch(() => ({}))) as {
+		accountId?: unknown;
+	} | null;
+	const targetId = typeof body?.accountId === "string" ? body.accountId.trim() : "";
+	if (targetId && targetId !== c.env.ACCOUNT_ID) {
+		if (!household(c.env) || !c.env.HOUSEHOLD?.operator) return c.text("Forbidden", 403, SECURITY);
+		const overview = await directory(c.env).overview(c.env.HOUSEHOLD);
+		if (!overview.operator || !overview.accounts?.some((a) => a.id === targetId && !a.suspended))
+			return c.text("Not found", 404, SECURITY);
+		const scoped = await mailbox(c.env.BASE_ENV ?? c.env, targetId);
+		return c.json(await accountStub(scoped).retryDeadJobs(), 200, SECURITY);
+	}
+	return c.json(await accountStub(c.env).retryDeadJobs(), 200, SECURITY);
+});
+adminRoutes.post("/admin/api/google/exceptions/dismiss", async (c) => {
+	const body = (await c.req.json().catch(() => null)) as {
+		source?: unknown;
+		remoteId?: unknown;
+		all?: unknown;
+	} | null;
+	if (!body) return c.text("bad JSON", 400, SECURITY);
+	if (body.all === true) {
+		return c.json(
+			await accountStub(c.env).googleMember({
+				kind: "dismiss-exception",
+				all: true,
+			}),
+			200,
+			SECURITY,
+		);
+	}
+	if (typeof body.source !== "string" || typeof body.remoteId !== "string")
+		return c.text("source and remoteId are required", 400, SECURITY);
+	return c.json(
+		await accountStub(c.env).googleMember({
+			kind: "dismiss-exception",
+			source: body.source,
+			remoteId: body.remoteId,
+		}),
+		200,
+		SECURITY,
+	);
+});
+adminRoutes.get("/admin/api/health", async (c) => {
+	if (household(c.env)) {
+		if (c.env.HOUSEHOLD?.operator) {
+			const breakdown = await mailboxHealthBreakdown(c.env);
+			if (breakdown) return c.json(breakdown, 200, SECURITY);
+		}
+		const detail = await accountStub(c.env).mailboxHealthDetail();
+		return c.json(
+			{
+				checkedAt: new Date().toISOString(),
+				mailboxes: [
+					{
+						accountId: c.env.ACCOUNT_ID,
+						email: c.env.HOUSEHOLD?.boxes[0]?.address ?? c.env.ACCOUNT_ID,
+						...detail,
+					},
+				],
+			},
+			200,
+			SECURITY,
+		);
+	}
+	const detail = await accountStub(c.env).mailboxHealthDetail();
+	const primaryEmail = c.env.ALLOWED_SENDERS.split(",")[0]?.trim() || c.env.ACCOUNT_ID;
+	return c.json(
+		{
+			checkedAt: new Date().toISOString(),
+			mailboxes: [{ accountId: c.env.ACCOUNT_ID, email: primaryEmail, ...detail }],
+		},
+		200,
+		SECURITY,
+	);
+});
+adminRoutes.get("/admin/api/recovery/epochs", async (c) => {
+	if (household(c.env) && !c.env.HOUSEHOLD?.operator) return c.text("Forbidden", 403, SECURITY);
+	return c.json(await accountStub(c.env).backupEpochs(), 200, SECURITY);
 });
 
 adminRoutes.get("/admin/api/sorting", async (c) =>
@@ -137,7 +250,11 @@ adminRoutes.get("/admin/api/mail", async (c) => {
 	if (!household(c.env)) return c.json(mail, 200, SECURITY);
 	const assigned = c.env.ALLOWED_SENDERS.split(",").filter(Boolean);
 	return c.json(
-		{ ...mail, assigned, sendAs: mail.sendAs.filter((address) => assigned.includes(address)) },
+		{
+			...mail,
+			assigned,
+			sendAs: mail.sendAs.filter((address) => assigned.includes(address)),
+		},
 		200,
 		SECURITY,
 	);
@@ -209,6 +326,38 @@ adminRoutes.post("/admin/api/calendars", async (c) => {
 	return c.json({ id }, 201, SECURITY);
 });
 
+adminRoutes.put("/admin/api/calendars/:id", async (c) => {
+	const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+	if (!body || typeof body !== "object" || Array.isArray(body))
+		return c.text("bad JSON", 400, SECURITY);
+	const patch: { name?: string; color?: string | null } = {};
+	if (body.name !== undefined) {
+		const name = typeof body.name === "string" ? body.name.trim().slice(0, 255) : "";
+		if (!name) return c.text("name cannot be empty", 400, SECURITY);
+		patch.name = name;
+	}
+	if (body.color !== undefined) {
+		if (body.color === null || body.color === "") patch.color = null;
+		else if (typeof body.color === "string" && /^#[0-9a-fA-F]{6}$/.test(body.color))
+			patch.color = body.color;
+		else return c.text("color must be #rrggbb", 400, SECURITY);
+	}
+	if (patch.name === undefined && patch.color === undefined)
+		return c.text("nothing to update", 400, SECURITY);
+	const updated = await accountStub(c.env).updateCalendar(c.req.param("id"), patch);
+	if (!updated) return c.text("not found", 404, SECURITY);
+	return c.json(updated, 200, SECURITY);
+});
+
+adminRoutes.delete("/admin/api/calendars/:id", async (c) => {
+	const res = await accountStub(c.env).deleteCalendar(c.req.param("id"));
+	if (res === "notFound") return c.text("not found", 404, SECURITY);
+	if (res === "managed")
+		return c.text("Unlink or remove this synced/feed calendar first", 409, SECURITY);
+	if (res === "last") return c.text("Keep at least one Courier calendar", 409, SECURITY);
+	return c.body(null, 204, SECURITY);
+});
+
 adminRoutes.get("/admin/api/google/accounts/:id/calendars", async (c) => {
 	try {
 		return c.json(await accountStub(c.env).googleCalendarList(c.req.param("id")), 200, SECURITY);
@@ -266,7 +415,9 @@ adminRoutes.post("/admin/api/jmap", async (c) => {
 			const options = await stub.passkeyChallenge("mail-settings", consent);
 			if (!options.ids.length) return c.text("Add a passkey under Security first.", 409, SECURITY);
 			return c.json(
-				{ approval: { ...options, rpId: new URL(c.env.PUBLIC_ORIGIN).hostname } },
+				{
+					approval: { ...options, rpId: new URL(c.env.PUBLIC_ORIGIN).hostname },
+				},
 				202,
 				SECURITY,
 			);
@@ -275,15 +426,37 @@ adminRoutes.post("/admin/api/jmap", async (c) => {
 		if ("error" in checked) return c.text("Confirm this settings change again.", 403, SECURITY);
 	}
 	const res = await stub.jmap(
-		{ using: [CAP_CORE, CAP_CALENDAR, CAP_SETTINGS, CAP_TRIAGE], methodCalls },
+		{
+			using: [
+				CAP_CORE,
+				CAP_CALENDAR,
+				CAP_SETTINGS,
+				CAP_TRIAGE,
+				CAP_SPAM,
+				CAP_SUBMISSION,
+				CAP_VACATION,
+			],
+			methodCalls,
+		},
 		{ kind: "owner" },
 	);
-	return c.body(res.body, res.status as 200, { ...SECURITY, "content-type": "application/json" });
+	return c.body(res.body, res.status as 200, {
+		...SECURITY,
+		"content-type": "application/json",
+	});
 });
 
 function setupState(env: Env) {
 	if (!household(env)) {
-		return { secrets: SECRETS.map(([name, use]) => ({ name, use, set: !!env[name] })) };
+		const primary = env.ALLOWED_SENDERS.split(",")[0]?.trim() || env.ACCOUNT_ID;
+		return {
+			address: primary,
+			appLinks: { testFlight: null, source: null },
+			emailBound: !!env.EMAIL,
+			pushRoutes: pushRoutes(env),
+			devices: canProvisionAccess(env),
+			secrets: SECRETS.map(([name, use]) => ({ name, use, set: !!env[name] })),
+		};
 	}
 	return {
 		operator: !!env.HOUSEHOLD?.operator,
@@ -385,7 +558,9 @@ const agentConsent = (name: string) => `agent-key:${name}`;
 
 /** Options for navigator.credentials.get(), bound to the key's name. */
 adminRoutes.post("/admin/api/agents/options", async (c) => {
-	const body = (await c.req.json().catch(() => null)) as { name?: unknown } | null;
+	const body = (await c.req.json().catch(() => null)) as {
+		name?: unknown;
+	} | null;
 	const name = agentName(body?.name);
 	if (!name) return c.text("name is required", 400, SECURITY);
 	const { challenge, ids } = await accountStub(c.env).passkeyChallenge(
@@ -487,7 +662,10 @@ adminRoutes.post("/admin/api/passkeys/options", async (c) => {
 		{
 			challenge,
 			rp: { id: origin.hostname, name: origin.hostname },
-			user: { id: c.env.ACCOUNT_ID, name: c.env.HOUSEHOLD?.boxes[0]?.address ?? c.env.ACCOUNT_ID },
+			user: {
+				id: c.env.ACCOUNT_ID,
+				name: c.env.HOUSEHOLD?.boxes[0]?.address ?? c.env.ACCOUNT_ID,
+			},
 			exclude: ids,
 			...(ids.length
 				? {
@@ -533,14 +711,19 @@ adminRoutes.delete("/admin/api/passkeys/:id", async (c) => {
 			null,
 			(await accountStub(c.env).passkeyDelete(c.req.param("id"), input.approval)) ? 204 : 404,
 		);
-	} catch {
+	} catch (e) {
+		const msg = e instanceof Error ? e.message : "";
+		if (msg.includes("Add another passkey"))
+			return c.text("Add another passkey before removing this one", 409, SECURITY);
 		return c.text("Passkey removal failed. Confirm again.", 403, SECURITY);
 	}
 });
 
 /** Enqueues a re-triage pass over Inbox mail (`{"force": false}` limits to older rules). */
 adminRoutes.post("/admin/triage/retriage", async (c) => {
-	const body = (await c.req.json().catch(() => null)) as { force?: unknown } | null;
+	const body = (await c.req.json().catch(() => null)) as {
+		force?: unknown;
+	} | null;
 	const force = body?.force !== false;
 	return c.json(await accountStub(c.env).startRetriage(force), 202, SECURITY);
 });

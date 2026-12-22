@@ -197,8 +197,14 @@ async function refresh(){
  el("calendar").replaceChildren();
  for(const c of d.calendar){
   const row=append(el("calendar"),"div","","heading");
-  append(row,"strong",c.email);
-  append(row,"span",c.writable?"Edits allowed":"Read only","pill");
+  const info=append(row,"div","");
+  append(info,"strong",c.email);
+  if(c.connectedAgeDays!=null){
+   append(info,"p","Connected "+c.connectedAgeDays+(c.connectedAgeDays===1?" day ago":" days ago")+(c.expiryReminder?" · If your Google OAuth app is in Testing mode, grants expire after 7 days — reconnect before day 7.":""),"muted");
+  }
+  const right=append(row,"div","","controls");
+  if(c.expiryReminder)append(right,"span","Expires soon?","pill warn");
+  append(right,"span",c.writable?"Edits allowed":"Read only","pill");
  }
  const node=el("sources");
  node.replaceChildren();
@@ -224,8 +230,12 @@ async function refresh(){
   append(source,"p",[
    s.mode==="once"?"One-time import":"Ongoing sync",
    s.lastOk&&"Last sync "+new Date(s.lastOk).toLocaleString(undefined,{dateStyle:"short",timeStyle:"short"}),
+   s.connectedAgeDays!=null&&"Connected "+s.connectedAgeDays+(s.connectedAgeDays===1?" day ago":" days ago"),
    s.error&&s.status!=="reconnect"&&s.error
   ].filter(Boolean).join(" · "),"muted");
+  if(s.expiryReminder){
+   append(source,"p","Heads up: Google OAuth apps in Testing mode expire grants after 7 days. Reconnect soon if you have not published the app.","muted");
+  }
   counts(source,s.id);
   const actions=append(source,"div","","controls");
   function command(label,kind){
@@ -274,12 +284,28 @@ async function refresh(){
  el("attention").hidden=!d.exceptions.length;
  el("summary").textContent="Review exceptions ("+d.exceptions.length+(d.exceptions.length===100?"+":"")+")";
  el("exceptions").replaceChildren();
+ if(d.exceptions.length){
+  const bar=append(el("exceptions"),"div","","controls");
+  const dismissAll=append(bar,"button","Dismiss all","btn sm");
+  dismissAll.onclick=async()=>{
+   if(!confirm("Dismiss all "+d.exceptions.length+" import exceptions? Your imported mail stays as it is."))return;
+   dismissAll.disabled=true;
+   try{await api("exceptions/dismiss",{all:true});await refresh();}catch(e){error(e);dismissAll.disabled=false;}
+  };
+ }
  for(const x of d.exceptions){
   const s=d.sources.find(s=>s.id===x.source);
-  const row=append(el("exceptions"),"div","");
-  append(row,"strong",s?s.email:"Takeout");
-  row.append(" · "+(labels[x.status]||x.status));
-  append(row,"p",[x.remoteId,x.emailId].filter(Boolean).join(" · "),"muted");
+  const row=append(el("exceptions"),"div","","heading");
+  const detail=append(row,"div","");
+  append(detail,"strong",x.subject||"(no subject)");
+  detail.append(" · "+(labels[x.status]||x.status));
+  const when=x.receivedAt?new Date(x.receivedAt).toLocaleString(undefined,{dateStyle:"short",timeStyle:"short"}):"";
+  append(detail,"p",[s?s.email:"Takeout",x.sender,when,x.remoteId].filter(Boolean).join(" · "),"muted");
+  const dismiss=append(row,"button","Dismiss","btn sm");
+  dismiss.onclick=async()=>{
+   dismiss.disabled=true;
+   try{await api("exceptions/dismiss",{source:x.source,remoteId:x.remoteId});await refresh();}catch(e){error(e);dismiss.disabled=false;}
+  };
  }
 }
 el("refresh").onclick=async()=>{
