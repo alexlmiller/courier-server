@@ -32,7 +32,8 @@ export type DataType =
 	| "MarketingDigest"
 	| "TrackingEvent"
 	| "SpamRule"
-	| "CalendarFeed";
+	| "CalendarFeed"
+	| "VacationResponse";
 
 type SqlValue = ArrayBuffer | string | number | null;
 export type Row = Record<string, string | number | null>;
@@ -46,7 +47,11 @@ export class Store {
 	 * to ship soon. `depth` and `journaled` track the open transaction, so its last
 	 * journal row can be marked as a transaction boundary.
 	 */
-	private readonly flags: { expedite: boolean; depth: number; journaled: boolean };
+	private readonly flags: {
+		expedite: boolean;
+		depth: number;
+		journaled: boolean;
+	};
 
 	/**
 	 * @param actor Who caused the changes made through this Store: `owner` (a JMAP client with

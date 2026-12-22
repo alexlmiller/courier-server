@@ -97,35 +97,40 @@ function links(env: Env, server: boolean): Group[] {
 		];
 	const personal: Item[] = [
 		["home", "Overview", "/admin/#home"],
-		["mail", "Mail", "/admin/#mail", "addresses smtp servers sending"],
+		["mail", "Mail", "/admin/#mail", "addresses smtp servers sending signatures"],
 		[
 			"mail",
 			"Mail sorting",
 			"/admin/#mail/sorting",
-			"splits rules rollups important marketing commerce",
+			"splits rules rollups important marketing commerce digest",
 		],
-		["calendar", "Calendar", "/admin/#calendar", "events"],
+		[
+			"mail",
+			"Spam & alerts",
+			"/admin/#mail/spam-alerts",
+			"hybrid spam block allow vip mute routing forwards",
+		],
+		["mail", "Vacation responder", "/admin/#mail/vacation", "out of office vacation auto reply"],
+		["calendar", "Calendar", "/admin/#calendar", "events feeds alerts"],
 		["calendar", "Calendar accounts", "/admin/#calendar/accounts", "linked google"],
 		["calendar", "Sync rules", "/admin/#calendar/sync", "calendar events"],
+		["google", "Google connections", "/admin/google/", "gmail import calendar takeout sync"],
 	];
 	const setup: Item[] = [
 		["access", "Security", "/admin/#access", "devices sign in passkeys"],
 		["access", "Agents", "/admin/#access/agents", "mcp agent keys"],
+		["apps", "Apps", "/admin/#apps", "testflight iphone mac downloads notifications qr"],
 	];
 	if (env.HOUSEHOLD) {
-		personal.push([
-			"google",
-			"Google connections",
-			"/admin/google/",
-			"gmail import calendar takeout sync",
-		]);
 		if (env.HOUSEHOLD.boxes.length > 1)
 			personal.push(["activity", "Shared activity", "/admin/activity/", "inbox history changes"]);
-		setup.push(
-			["permissions", "App permissions", "/admin/account/", "app passwords agent key access"],
-			["apps", "Apps", "/admin/#apps", "testflight iphone mac downloads notifications"],
-		);
-	} else setup.push(["system", "System", "/admin/#system", "secrets"]);
+		setup.splice(2, 0, [
+			"permissions",
+			"App permissions",
+			"/admin/account/",
+			"app passwords agent key access",
+		]);
+	} else setup.push(["system", "System", "/admin/#system", "secrets health backups"]);
 	return [
 		["Personal", personal],
 		["Setup", setup],
@@ -170,6 +175,11 @@ export function portal(env: Env, active: Page, inner: string): string {
  <label class="cp-search">${icon("search")}<input id="cp-find" type="search" placeholder="Find settings" aria-label="Find settings" aria-controls="cp-links" aria-keyshortcuts="/" autocomplete="off" autocapitalize="off" spellcheck="false"><kbd aria-hidden="true">/</kbd></label>
  <nav id="cp-links" aria-label="${context} navigation" class="cp-nav">${nav}</nav>
  <p role="status" id="cp-result"></p>
+ <div class="cp-theme" role="group" aria-label="Appearance">
+  <button type="button" data-theme="light" aria-pressed="false">Light</button>
+  <button type="button" data-theme="dark" aria-pressed="false">Dark</button>
+  <button type="button" data-theme="system" aria-pressed="true">System</button>
+ </div>
  <div class="cp-identity"><span class="cp-avatar" aria-hidden="true">${server ? icon("system") : escapeText(label[0]?.toUpperCase() ?? "")}</span>
  <div><b>${context}</b><span>${escapeText(label)}</span></div></div>
  </aside></div>
@@ -262,20 +272,49 @@ document.addEventListener('focusin',e=>{if(root.classList.contains('cp-open')&&!
 narrow.addEventListener('change',()=>menu(false));
 window.addEventListener('hashchange',()=>{active();window.scrollTo(0,0)});
 active();
+const themeKey='courier.admin.theme';
+const themeButtons=Array.from(root.querySelectorAll('.cp-theme [data-theme]'));
+function applyTheme(mode){
+ const next=mode==='light'||mode==='dark'?mode:'system';
+ if(next==='system')document.documentElement.removeAttribute('data-appearance');
+ else document.documentElement.setAttribute('data-appearance',next);
+ for(const b of themeButtons){
+  const on=b.dataset.theme===next;
+  b.classList.toggle('on',on);
+  b.setAttribute('aria-pressed',String(on));
+ }
+}
+let savedTheme='system';
+try{savedTheme=localStorage.getItem(themeKey)||'system'}catch{}
+applyTheme(savedTheme);
+for(const b of themeButtons){
+ b.addEventListener('click',()=>{
+  const mode=b.dataset.theme;
+  try{if(mode==='system')localStorage.removeItem(themeKey);else localStorage.setItem(themeKey,mode)}catch{}
+  applyTheme(mode);
+ });
+}
 })();
 `;
 export const SHELL_CSS = `
 :root{
- color-scheme:light dark;--bg:#fff;--ink:#212327;--mut:#595f68;--line:#e0e2e6;--edge:#c3c7cf;--surface:#fff;
- --accent:#0758bf;--solid:#1060ca;--solid-hover:#064da9;--tint:#e8f2ff;--soft:#f4f5f6;--rail:#f9f9fa;
+ color-scheme:light dark;--bg:#fbfaf7;--ink:#1f1c18;--mut:#5c564d;--line:#e4ded4;--edge:#cbc3b6;--surface:#ffffff;
+ --accent:#9a4012;--solid:#b54d16;--solid-hover:#963d0e;--tint:#faece2;--soft:#f0ece4;--rail:#f5f2ec;
  --brand:#ef6a12;--ember:#a64204;--apricot:#fff1e5;--pixel:#ffb878;
  --ok:#0b7044;--warn:#884306;--bad:#b42025;--success-bg:#e4f6eb;--warning-bg:#fff6e7;--danger-bg:#fff0f0;
  --shadow:0 1px 2px #191d2408;--radius:9px;--control:6px;--rail-width:260px;--bar-height:68px
 }
+:root[data-appearance="light"]{color-scheme:light}
+:root[data-appearance="dark"]{
+ color-scheme:dark;--bg:#131110;--ink:#f2ede6;--mut:#b5ada2;--line:#36312a;--edge:#524b41;--surface:#1e1b18;
+ --accent:#f3a166;--solid:#c2551b;--solid-hover:#a84714;--tint:#382315;--soft:#292520;--rail:#191614;
+ --brand:#ff8738;--ember:#ffab69;--apricot:#432810;--pixel:#884522;
+ --ok:#7adbb4;--warn:#ffc984;--bad:#ff9d9d;--success-bg:#14372c;--warning-bg:#3d2a16;--danger-bg:#472223;--shadow:none
+}
 @media(prefers-color-scheme:dark){
- :root{
-  --bg:#101113;--ink:#f1f2f4;--mut:#b2b6be;--line:#37393d;--edge:#555960;--surface:#1a1b1e;
-  --accent:#83baff;--solid:#1763c3;--solid-hover:#0a53b2;--tint:#162f50;--soft:#27282d;--rail:#16171a;
+ :root:not([data-appearance="light"]){
+  --bg:#131110;--ink:#f2ede6;--mut:#b5ada2;--line:#36312a;--edge:#524b41;--surface:#1e1b18;
+  --accent:#f3a166;--solid:#c2551b;--solid-hover:#a84714;--tint:#382315;--soft:#292520;--rail:#191614;
   --brand:#ff8738;--ember:#ffab69;--apricot:#432810;--pixel:#884522;
   --ok:#7adbb4;--warn:#ffc984;--bad:#ff9d9d;--success-bg:#14372c;--warning-bg:#3d2a16;--danger-bg:#472223;--shadow:none
  }
@@ -353,7 +392,10 @@ select,summary{cursor:pointer}
 .cp-search:focus-within+.cp-nav a[data-result]::after{content:"↵";font-size:17px;line-height:1;color:var(--mut);margin-left:auto}
 .cp-nav a[data-attention]:not([data-result])::after{content:"";width:8px;height:8px;border-radius:50%;background:var(--warn);margin-left:auto}
 #cp-result:not(:empty){margin:0 20px 14px;color:var(--mut)}
-.cp-identity{margin:auto 16px 0;display:flex;gap:12px;align-items:center;padding:18px 2px;border-top:1px solid var(--line);overflow-wrap:anywhere;font-size:15px;line-height:1.4}
+.cp-theme{display:grid;grid-template-columns:repeat(3,1fr);gap:2px;margin:auto 16px 12px;padding:3px;background:var(--soft);border:1px solid var(--line);border-radius:var(--control)}
+.cp-theme button{min-height:32px;padding:4px 6px;border-radius:4px;font-size:13px;font-weight:500;color:var(--mut);text-align:center}
+.cp-theme button.on{background:var(--surface);color:var(--ink);font-weight:620;box-shadow:0 1px 3px #19233a24}
+.cp-identity{margin:0 16px;display:flex;gap:12px;align-items:center;padding:18px 2px;border-top:1px solid var(--line);overflow-wrap:anywhere;font-size:15px;line-height:1.4}
 @media(min-width:861px){.cp-layout:is([data-view=server],[data-view=health]) .cp-identity{display:none}}
 .cp-identity div{min-width:0}.cp-identity div span{display:block;color:var(--mut);font-size:14px;margin-top:2px}
 .cp-avatar{color:var(--ember);background:var(--apricot);border:1px solid color-mix(in srgb,var(--brand) 32%,var(--surface));display:grid;place-items:center;flex:0 0 38px;height:38px;border-radius:50%;font-size:17px;font-weight:650}

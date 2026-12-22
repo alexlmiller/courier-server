@@ -27,8 +27,28 @@
 	background: var(--paper);
 	color: var(--ink);
 }
+:root[data-appearance="light"] {
+	color-scheme: light;
+}
+:root[data-appearance="dark"] {
+	color-scheme: dark;
+	--paper: #1c1c1e;
+	--ink: #e8e8ea;
+	--muted: #a2a2aa;
+	--line: #323236;
+	--soft: #282b33;
+	--card: #232326;
+	--primary: #f2f2f4;
+	--on-primary: #1c1c1e;
+	--dot: #8292ac;
+	--star: #f5a524;
+	--accent: #82abfa;
+	--danger: #ff8880;
+	--note: #393323;
+	--shadow: 0 12px 52px #0005, 0 2px 8px #0002;
+}
 @media (prefers-color-scheme: dark) {
-	:root {
+	:root:not([data-appearance="light"]) {
 		--paper: #1c1c1e;
 		--ink: #e8e8ea;
 		--muted: #a2a2aa;
@@ -237,9 +257,9 @@ button:disabled {
 	font-weight: 600;
 	border-color: var(--ink);
 }
-/* Size each tab to its bold label, even while read. */
+/* Size each tab to its bold visible label, never its full email title tooltip. */
 .tab::before {
-	content: attr(title);
+	content: attr(data-label);
 	display: block;
 	height: 0;
 	visibility: hidden;
@@ -341,6 +361,12 @@ button:disabled {
 	margin-left: 10px;
 	color: var(--muted);
 	font-weight: 400;
+}
+.row mark {
+	background: color-mix(in srgb, var(--star) 26%, transparent);
+	color: inherit;
+	border-radius: 3px;
+	padding: 0 2px;
 }
 .unread .summary {
 	font-weight: 600;
@@ -594,8 +620,41 @@ summary {
 }
 .message-actions {
 	display: flex;
+	align-items: center;
+	gap: 6px;
 	flex: none;
 	margin-top: -6px;
+}
+.unsub-btn {
+	font-size: 12.5px;
+	padding: 4px 8px;
+	border-radius: 999px;
+	background: var(--soft);
+}
+.inline-image {
+	display: inline-block;
+	max-width: 100%;
+	height: auto;
+	border-radius: 6px;
+	margin: 6px 0;
+}
+.remote-images-bar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	flex-wrap: wrap;
+	font-size: 13px;
+	color: var(--muted);
+	background: var(--soft);
+	border: 1px solid var(--line);
+	border-radius: 10px;
+	padding: 8px 12px;
+	margin-bottom: 12px;
+}
+.remote-img-placeholder {
+	color: var(--muted);
+	font-size: 0.88em;
 }
 .message-body {
 	font-size: 16px;
@@ -658,6 +717,28 @@ summary {
 	display: inline;
 	overflow-wrap: anywhere;
 	white-space: normal;
+	text-decoration: none;
+	position: relative;
+}
+.message-link[data-href]:hover::after,
+.message-link[data-href]:focus-visible::after {
+	content: attr(data-href);
+	position: fixed;
+	left: 12px;
+	bottom: 12px;
+	z-index: 30;
+	max-width: min(560px, calc(100vw - 24px));
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	padding: 4px 10px;
+	border-radius: 8px;
+	background: var(--card);
+	color: var(--muted);
+	border: 1px solid var(--line);
+	box-shadow: var(--shadow);
+	font-size: 12px;
+	pointer-events: none;
 }
 .plain,
 .message-body pre,
@@ -716,6 +797,70 @@ summary {
 	padding: 10px 14px;
 	background: var(--note);
 	color: var(--ink);
+}
+.note.shared-note {
+	background: var(--soft);
+}
+.note-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	margin-bottom: 4px;
+}
+.note-actions,
+.note-edit-actions,
+.collab-meta,
+.mention-chips {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+.note-edit-actions {
+	margin-top: 6px;
+}
+.note-body textarea {
+	display: block;
+	width: 100%;
+	padding: 8px 10px;
+	background: var(--paper);
+	border-radius: 8px;
+	border: 1px solid var(--line);
+}
+.collab-meta {
+	margin-bottom: 8px;
+}
+.collab-badge {
+	display: inline-flex;
+	padding: 2px 8px;
+	border-radius: 999px;
+	background: var(--soft);
+	color: var(--muted);
+	font-size: 12px;
+}
+.collab-badge.mention {
+	background: color-mix(in srgb, var(--accent) 16%, transparent);
+	color: var(--accent);
+	font-weight: 600;
+}
+.mention-chips {
+	margin: 6px 0;
+}
+.mention-chip {
+	padding: 3px 9px;
+	border-radius: 999px;
+	background: var(--soft);
+	color: var(--muted);
+	font-size: 12px;
+}
+.mention-chip[aria-pressed="true"] {
+	background: var(--primary);
+	color: var(--on-primary);
+}
+.mention-list {
+	color: var(--accent);
+	font-weight: 500;
 }
 .note small {
 	color: var(--muted);
@@ -855,45 +1000,52 @@ summary {
 		margin: 16px var(--edge) 8px;
 	}
 	.row {
-		height: 72px;
-		padding-left: 9px;
+		height: auto;
+		min-height: 70px;
+		align-items: flex-start;
+		padding: 10px 18px 10px 9px;
 		gap: 8px;
-		padding-right: 18px;
 	}
 	.summary {
 		display: block;
 		position: relative;
-		padding-top: 28px;
+		padding-top: 24px;
+		height: auto;
+		min-width: 0;
+		flex: 1;
 	}
 	.from {
 		position: absolute;
-		top: 10px;
+		top: 0;
 		left: 0;
-		right: 78px;
+		right: 0;
+		flex: none;
 		font-size: 16px;
 	}
 	.subject {
 		display: block;
-		width: calc(100% + 72px);
+		width: 100%;
 		font-size: 14.5px;
 	}
 	.select {
-		margin-top: -28px;
+		margin-top: 5px;
 	}
 	.row time {
-		margin-top: -27px;
+		flex: 0 0 auto;
+		margin-top: 3px;
+		white-space: nowrap;
 	}
 	.tags {
-		position: absolute;
-		right: 98px;
-		transform: translateY(-13px);
-		background: inherit;
+		position: static;
+		transform: none;
+		margin-top: 4px;
+		flex-shrink: 0;
 	}
-	.row .from {
-		right: 34px;
+	.tags:empty {
+		display: none;
 	}
 	.quick {
-		margin-top: -28px;
+		margin-top: 0;
 	}
 	.dock {
 		padding-bottom: calc(16px + env(safe-area-inset-bottom));
@@ -968,7 +1120,8 @@ summary {
 @media (pointer: coarse) {
 	input,
 	select,
-	textarea {
+	textarea,
+	[contenteditable="true"] {
 		font-size: 16px;
 	}
 }

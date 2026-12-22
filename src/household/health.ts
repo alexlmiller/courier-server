@@ -60,7 +60,68 @@ async function operatorOverview(env: Env) {
 	if (!household(env) || !h?.operator || h.agent || h.app || h.device) return null;
 	const overview = await directory(env).overview(h);
 	if (!overview.operator || !overview.accounts) return null;
-	return { principal: overview.principal, version: overview.version, accounts: overview.accounts };
+	return {
+		principal: overview.principal,
+		version: overview.version,
+		accounts: overview.accounts,
+	};
+}
+
+export interface MailboxHealthRow {
+	accountId: string;
+	email: string;
+	deadJobs: number;
+	unknownSends: number;
+	unknownForwards: number;
+	gmailErrors: number;
+	calendarErrors: number;
+	failedReceipts: number;
+	lastBackupAt: string | null;
+	latestEpoch: string | null;
+	databaseBytes: number;
+	unavailable?: true;
+}
+
+export async function mailboxHealthBreakdown(env: Env) {
+	const overview = await operatorOverview(env);
+	if (!overview) return null;
+	const active = overview.accounts.filter((a) => !a.suspended);
+	const mailboxes: MailboxHealthRow[] = [];
+	for (const account of active) {
+		try {
+			const scoped = await mailbox(env.BASE_ENV ?? env, account.id);
+			const detail = await accountStub(scoped).mailboxHealthDetail();
+			mailboxes.push({
+				accountId: account.id,
+				email: account.address,
+				deadJobs: detail.deadJobs,
+				unknownSends: detail.unknownSends,
+				unknownForwards: detail.unknownForwards,
+				gmailErrors: detail.gmailErrors,
+				calendarErrors: detail.calendarErrors,
+				failedReceipts: detail.failedReceipts,
+				lastBackupAt: detail.lastBackupAt,
+				latestEpoch: detail.latestEpoch,
+				databaseBytes: detail.databaseBytes,
+			});
+		} catch {
+			mailboxes.push({
+				accountId: account.id,
+				email: account.address,
+				deadJobs: 0,
+				unknownSends: 0,
+				unknownForwards: 0,
+				gmailErrors: 0,
+				calendarErrors: 0,
+				failedReceipts: 0,
+				lastBackupAt: null,
+				latestEpoch: null,
+				databaseBytes: 0,
+				unavailable: true,
+			});
+		}
+	}
+	return { checkedAt: new Date().toISOString(), mailboxes };
 }
 
 export async function healthReport(env: Env, repairs?: Repair[]) {
@@ -147,6 +208,12 @@ healthRoutes.get(`${root}style.css`, (c) =>
 .health dd.flag{color:var(--warn)}
 .health .support{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .health .support p{font-size:14px;max-width:60ch}
+.health .box-table{width:100%;border-collapse:collapse;margin-top:12px;font-size:13.5px}
+.health .box-table th,.health .box-table td{padding:9px 8px;border-top:1px solid var(--line);text-align:left;vertical-align:middle}
+.health .box-table th{font-size:12px;color:var(--mut);font-weight:600;border-top:0}
+.health .box-table td.num,.health .box-table th.num{text-align:right;font-variant-numeric:tabular-nums}
+.health .box-table td.flag{color:var(--warn);font-weight:650}
+.health .box-wrap{overflow-x:auto}
 @media(max-width:550px){.health .status{gap:10px}.health .support .btn{width:100%;min-height:44px}}
 `,
 		200,
@@ -177,6 +244,23 @@ for (const button of document.querySelectorAll("[data-repair]")) {
 			if (response.ok && (await response.json()).queued) { location.reload(); return; }
 		} catch {}
 		document.getElementById("repair-status").textContent = "Refresh Server health to check the result before retrying.";
+	});
+}
+for (const button of document.querySelectorAll("[data-retry-jobs]")) {
+	button.addEventListener("click", async () => {
+		const accountId = button.dataset.retryJobs;
+		if (!confirm("Retry dead background jobs for " + accountId + "? Unresolved sends are never resent.")) return;
+		button.disabled = true;
+		try {
+			const response = await fetch("/admin/api/jobs/retry-dead", {
+				method: "POST", headers: {"Content-Type": "application/json"},
+				body: JSON.stringify({ accountId }), redirect: "error", referrerPolicy: "same-origin"
+			});
+			if (response.ok) { location.reload(); return; }
+		} catch {}
+		const status = document.getElementById("repair-status") || document.getElementById("box-status");
+		if (status) status.textContent = "Refresh Server health to check the result before retrying.";
+		button.disabled = false;
 	});
 }
 `,
@@ -213,6 +297,13 @@ healthRoutes.post(`${root}:account/:kind/retry`, async (c) => {
 	}
 });
 
+healthRoutes.get(`${root}mailboxes.json`, async (c) => {
+	const breakdown = await mailboxHealthBreakdown(c.env).catch(() => undefined);
+	if (breakdown === null) return c.notFound();
+	if (!breakdown) return c.text("Health checks unavailable. Try again later.", 503);
+	return c.json(breakdown);
+});
+
 healthRoutes.on("GET", [root, `${root}support.json`], async (c) => {
 	const repairs: Repair[] = [];
 	const report = await healthReport(c.env, c.req.path === root ? repairs : undefined).catch(
@@ -224,6 +315,9 @@ healthRoutes.on("GET", [root, `${root}support.json`], async (c) => {
 		c.header("Content-Disposition", 'attachment; filename="courier-health.json"');
 		return c.json(report);
 	}
+	const breakdown = await mailboxHealthBreakdown(c.env).catch(() => null);
+	const mailboxes = breakdown?.mailboxes ?? [];
+	const hasDeadJobs = mailboxes.some((m) => m.deadJobs > 0);
 	const review = report.actions.length > 0;
 	const checked = report.active - report.unavailable;
 	const metric = (key: keyof Counts) => {
@@ -251,9 +345,22 @@ healthRoutes.on("GET", [root, `${root}support.json`], async (c) => {
 			? html`<section class="panel"><h2>Repair delivery</h2>
 	<p class="muted">Fix the cause first. Each retry processes up to 10 failed receipts or rebuilds missing Sent copies. It never resends or forwards mail.</p>
 	${repairs.map((r) => html`<p><button type="button" class="btn" data-repair="${r.account}/${r.kind}" data-token="${r.token}" data-expires="${r.expires}">${r.account} · ${r.kind === "receipts" ? "Retry" : "Rebuild"} ${r.count} ${r.kind === "receipts" ? (r.count === 1 ? "failed receipt" : "failed receipts") : r.count === 1 ? "Sent copy" : "Sent copies"}</button></p>`)}
-	<p role="status" id="repair-status"></p></section><script defer src="${root}repair.js"></script>`
+	<p role="status" id="repair-status"></p></section>`
 			: ""
 	}
+	${
+		mailboxes.length
+			? html`<section class="panel"><h2>Mailboxes</h2>
+	<div class="box-wrap"><table class="box-table"><thead><tr><th>Mailbox</th><th class="num">Dead jobs</th><th class="num">Unresolved sends</th><th class="num">Unconfirmed forwards</th><th class="num">Google errors</th><th>Last backup</th><th>Action</th></tr></thead><tbody>
+	${mailboxes.map((m) =>
+		m.unavailable
+			? html`<tr><td>${m.accountId}</td><td colspan="6" class="flag">Unavailable</td></tr>`
+			: html`<tr><td>${m.accountId}</td><td class="num ${m.deadJobs ? "flag" : ""}">${m.deadJobs}</td><td class="num ${m.unknownSends ? "flag" : ""}">${m.unknownSends}</td><td class="num ${m.unknownForwards ? "flag" : ""}">${m.unknownForwards}</td><td class="num ${m.gmailErrors + m.calendarErrors ? "flag" : ""}">${m.gmailErrors + m.calendarErrors}</td><td>${m.lastBackupAt ? `${m.lastBackupAt.slice(0, 16).replace("T", " ")} UTC` : "—"}</td><td>${m.deadJobs ? html`<button type="button" class="btn" data-retry-jobs="${m.accountId}">Retry jobs</button>` : "—"}</td></tr>`,
+	)}
+	</tbody></table></div><p role="status" id="box-status"></p></section>`
+			: ""
+	}
+	${repairs.length || hasDeadJobs ? html`<script defer src="${root}repair.js"></script>` : ""}
 	<footer class="support">
 	<p class="muted">Totals cover checked mailboxes only. Test a restore separately. Review the report before sharing it.</p>
 	<a class="btn" href="${root}support.json" download>Download support report</a></footer></div>`;

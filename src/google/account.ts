@@ -17,25 +17,97 @@ export type GoogleAction =
 	| { kind: "status" }
 	| { kind: "purge"; id: string; confirmation: string; generation: number }
 	| { kind: "takeout"; raw: Uint8Array }
+	| {
+			kind: "dismiss-exception";
+			source?: string;
+			remoteId?: string;
+			all?: boolean;
+	  }
 	| { kind: "pause" | "resume" | "unlink" | "rescan"; id: string };
+
+const OAUTH_EXPIRY_REMINDER_DAYS = 5;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 export async function googleAction(store: Store, env: GoogleEnv, action: GoogleAction) {
 	if (action.kind === "status") {
-		return {
-			sources:
-				store.all(`SELECT g.id,g.email,g.gen AS generation,g.mode,g.phase,g.last_ok AS lastOk,g.error,
+		const now = Date.now();
+		const sources = store
+			.all<{
+				id: string;
+				email: string;
+				generation: number;
+				mode: string;
+				phase: string;
+				lastOk: number | null;
+				error: string | null;
+				status: string;
+			}>(`SELECT g.id,g.email,g.gen AS generation,g.mode,g.phase,g.last_ok AS lastOk,g.error,
  CASE WHEN g.status IN ('active','paused') AND t.id IS NULL THEN 'reconnect' ELSE g.status END AS status
- FROM gmail_source g LEFT JOIN gmail_secret t ON g.id=t.id ORDER BY g.email`),
+ FROM gmail_source g LEFT JOIN gmail_secret t ON g.id=t.id ORDER BY g.email`)
+			.map((s) => {
+				const ageDays = s.lastOk ? Math.max(0, Math.floor((now - s.lastOk) / DAY_MS)) : null;
+				return {
+					...s,
+					connectedAgeDays: ageDays,
+					expiryReminder:
+						s.status === "active" && ageDays !== null && ageDays >= OAUTH_EXPIRY_REMINDER_DAYS,
+				};
+			});
+		const calendar = store
+			.all<{
+				id: string;
+				email: string;
+				writable: number;
+				createdAt: number;
+				lastOkAt: number | null;
+			}>(
+				"SELECT id,email,google_can_write AS writable,created_at AS createdAt,last_ok_at AS lastOkAt FROM cal_account ORDER BY email",
+			)
+			.map((c) => {
+				const ref = c.lastOkAt ?? c.createdAt;
+				const ageDays = ref ? Math.max(0, Math.floor((now - ref) / DAY_MS)) : null;
+				return {
+					...c,
+					connectedAgeDays: ageDays,
+					expiryReminder: ageDays !== null && ageDays >= OAUTH_EXPIRY_REMINDER_DAYS,
+				};
+			});
+		return {
+			sources,
 			counts: store.all(
 				"SELECT source,status,COUNT(*) AS count,SUM(size) AS bytes FROM gmail_item GROUP BY source,status",
 			),
 			exceptions: store.all(
-				"SELECT source,remote_id AS remoteId,email_id AS emailId,status FROM gmail_item WHERE status IN ('oversize','review','unreadable','removed','local-edits','deleted-locally') ORDER BY source,status,remote_id LIMIT 100",
+				`SELECT g.source,g.remote_id AS remoteId,g.email_id AS emailId,g.status,
+				 substr(e.subject,1,250) AS subject,e.from_addr AS sender,e.received_at AS receivedAt
+				 FROM gmail_item g LEFT JOIN email e ON e.id=g.email_id
+				 WHERE g.status IN ('oversize','review','unreadable','removed','local-edits','deleted-locally')
+				 ORDER BY g.source,g.status,g.remote_id LIMIT 100`,
 			),
-			calendar: store.all(
-				"SELECT id,email,google_can_write AS writable FROM cal_account ORDER BY email",
-			),
+			calendar,
 		};
+	}
+	if (action.kind === "dismiss-exception") {
+		return store.tx(() => {
+			if (action.all) {
+				const rows = store.all<{ n: number }>(
+					`UPDATE gmail_item SET status='dismissed'
+					 WHERE status IN ('oversize','review','unreadable','removed','local-edits','deleted-locally')
+					 RETURNING 1 AS n`,
+				);
+				return { dismissed: rows.length };
+			}
+			if (!action.source || !action.remoteId) throw new Error("missing-exception-key");
+			const rows = store.all<{ n: number }>(
+				`UPDATE gmail_item SET status='dismissed'
+				 WHERE source=? AND remote_id=?
+				   AND status IN ('oversize','review','unreadable','removed','local-edits','deleted-locally')
+				 RETURNING 1 AS n`,
+				action.source,
+				action.remoteId,
+			);
+			return { dismissed: rows.length };
+		});
 	}
 	if (action.kind === "purge")
 		return purgeSource(store, action.id, action.confirmation, action.generation);
@@ -101,13 +173,15 @@ export async function googleAction(store: Store, env: GoogleEnv, action: GoogleA
 			if (store.one("SELECT 1 FROM gmail_source WHERE id=? AND status='purging'", id))
 				throw new Error("purge-active");
 			const mode = purpose === "gmail-sync" ? "sync" : "once";
+			const connectedAt = Date.now();
 			store.run(
-				`INSERT INTO gmail_source(id,subject,email,mode,status) VALUES(?,?,?,?,'active')
- ON CONFLICT(id) DO UPDATE SET email=excluded.email,mode=excluded.mode,status='active',error=NULL,failures=0`,
+				`INSERT INTO gmail_source(id,subject,email,mode,status,last_ok) VALUES(?,?,?,?,'active',?)
+ ON CONFLICT(id) DO UPDATE SET email=excluded.email,mode=excluded.mode,status='active',error=NULL,failures=0,last_ok=excluded.last_ok`,
 				id,
 				subject,
 				action.email,
 				mode,
+				connectedAt,
 			);
 			clearGmailCache(store, id);
 			store.run("INSERT OR REPLACE INTO gmail_secret(id,sealed) VALUES(?,?)", id, sealed);

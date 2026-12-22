@@ -61,6 +61,7 @@ export async function connect(
 			`${jmap}submission`,
 			...[
 				"activity",
+				"collaboration",
 				"triage",
 				"facts",
 				"outbound",
@@ -68,6 +69,7 @@ export async function connect(
 				"settings",
 				"thread-notes",
 				"tracking",
+				"unsubscribe",
 			].map((s) => ext + s),
 		].filter((cap) => cap in session.capabilities && (cap === `${jmap}core` || cap in caps));
 		const id = encodeURIComponent(accountId);
@@ -117,7 +119,11 @@ export async function connect(
 					headers: { "Content-Type": file.type || "application/octet-stream" },
 					body: file,
 				});
-				return (await response.json()) as { blobId: string; size: number; type: string };
+				return (await response.json()) as {
+					blobId: string;
+					size: number;
+					type: string;
+				};
 			},
 			async download(blobId, name) {
 				if (!save) throw new Error("Downloads are unavailable.");
@@ -125,6 +131,89 @@ export async function connect(
 					`/jmap/download/${id}/${encodeURIComponent(blobId)}/download`,
 				);
 				save(await response.blob(), name);
+			},
+			async blobUrl(blobId, type) {
+				const safeType =
+					type && /^image\/(png|jpeg|jpg|gif|webp|avif|bmp)$/i.test(type)
+						? type
+						: "application/octet-stream";
+				const response = await request(
+					`/jmap/download/${id}/${encodeURIComponent(blobId)}/inline?accept=${encodeURIComponent(safeType)}`,
+				);
+				const blob = await response.blob();
+				return URL.createObjectURL(blob.slice(0, blob.size, safeType));
+			},
+			watch(onChange) {
+				const wsCap = session.capabilities[`${jmap}websocket`] as { url?: string } | undefined;
+				if (typeof WebSocket === "undefined" || !wsCap) return () => {};
+				const loc = (globalThis as { location?: { protocol: string; host: string } }).location;
+				const baseWsUrl = loc
+					? `${loc.protocol === "https:" ? "wss:" : "ws:"}//${loc.host}/jmap/ws`
+					: wsCap.url;
+				if (!baseWsUrl) return () => {};
+				let closed = false;
+				let socket: WebSocket | null = null;
+				let retryTimer: ReturnType<typeof setTimeout> | undefined;
+				let attempt = 0;
+				const openSocket = async () => {
+					if (closed) return;
+					try {
+						const res = await request("/jmap/ws-ticket", { method: "POST" });
+						const { ticket } = (await res.json()) as { ticket?: string };
+						if (closed || !ticket) return;
+						const ws = new WebSocket(`${baseWsUrl}?ticket=${encodeURIComponent(ticket)}`, ["jmap"]);
+						socket = ws;
+						ws.onopen = () => {
+							attempt = 0;
+							ws.send(
+								JSON.stringify({
+									"@type": "WebSocketPushEnable",
+									dataTypes: [
+										"Email",
+										"Mailbox",
+										"Thread",
+										"Snooze",
+										"ThreadNote",
+										"Collaboration",
+									],
+								}),
+							);
+						};
+						ws.onmessage = (event) => {
+							try {
+								const data = JSON.parse(String(event.data)) as {
+									"@type"?: string;
+									changed?: Record<string, Record<string, string>>;
+								};
+								if (data["@type"] === "StateChange" && data.changed) onChange(data.changed);
+							} catch {}
+						};
+						ws.onclose = (event) => {
+							if (socket === ws) socket = null;
+							if (closed || event.code === 1008) return;
+							const delay = Math.min(30000, 2000 * 2 ** attempt++);
+							retryTimer = setTimeout(() => void openSocket(), delay);
+						};
+						ws.onerror = () => {
+							try {
+								ws.close();
+							} catch {}
+						};
+					} catch {
+						if (closed) return;
+						const delay = Math.min(30000, 3000 * 2 ** attempt++);
+						retryTimer = setTimeout(() => void openSocket(), delay);
+					}
+				};
+				void openSocket();
+				return () => {
+					closed = true;
+					clearTimeout(retryTimer);
+					try {
+						socket?.close();
+					} catch {}
+					socket = null;
+				};
 			},
 		};
 	}
@@ -145,14 +234,17 @@ export async function senders(client: Pick<Client, "call" | "has" | "senderAcces
 			canSend: client.has("submission") && sendEnabled,
 		};
 	}
-	return { identities: await legacyIdentities(client), canSend: client.has("submission") };
+	return {
+		identities: await legacyIdentities(client),
+		canSend: client.has("submission"),
+	};
 }
 
 async function legacyIdentities(client: Pick<Client, "call" | "has">) {
 	if (!client.has("submission")) return [];
 	const { list } = await client.call<{ list: Identity[] }>("Identity/get", {
 		ids: null,
-		properties: ["id", "email", "name"],
+		properties: ["id", "email", "name", "textSignature", "htmlSignature"],
 	});
 	if (!client.has("settings")) return list;
 	const { ids } = await client.call<{ ids: string[] }>("Setting/query", {

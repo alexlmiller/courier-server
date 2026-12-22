@@ -268,6 +268,37 @@ for (const scope of ["account", "server"] as const) {
 		if (!overview.operator) return c.text("Server admin required", 403);
 		return c.json(await serverSettings(c.env, overview));
 	});
+	if (scope === "server") {
+		router.get(root + "epochs", async (c) => {
+			const overview = await directory(c.env).overview(human(c.env));
+			if (!overview.operator || !overview.accounts) return c.text("Server admin required", 403);
+			const mailboxes = await Promise.all(
+				overview.accounts.map(async (acc) => {
+					try {
+						const scoped = await mailbox(c.env.BASE_ENV ?? c.env, acc.id);
+						const info = await accountStub(scoped).backupEpochs();
+						return {
+							id: acc.id,
+							address: acc.address,
+							suspended: acc.suspended,
+							...info,
+						};
+					} catch {
+						return {
+							id: acc.id,
+							address: acc.address,
+							suspended: acc.suspended,
+							currentEpoch: null,
+							lastBackupAt: null,
+							epochs: [],
+							unavailable: true,
+						};
+					}
+				}),
+			);
+			return c.json({ mailboxes });
+		});
+	}
 	router.post(root + ":command", async (c) => {
 		const env = c.env,
 			p = human(env),
@@ -300,7 +331,12 @@ for (const scope of ["account", "server"] as const) {
 				const name = id.parse(input.target);
 				if (name === target.ACCOUNT_OBJECT || !/^[a-z0-9]{1,16}$/.test(input.epoch))
 					throw new Error("Check restore target");
-				return c.json(await namedStub(target, name).restore({ self: name, epoch: input.epoch }));
+				return c.json(
+					await namedStub(target, name).restore({
+						self: name,
+						epoch: input.epoch,
+					}),
+				);
 			}
 			if (cmd === "resume" || cmd === "abort-options" || cmd === "abort") {
 				const change = await d.transition();
@@ -318,7 +354,10 @@ for (const scope of ["account", "server"] as const) {
 				const options = await stub.passkeyChallenge("agent-key", subject(plan));
 				if (!options.ids.length)
 					return c.text("Add a passkey under My account → Security first.", 409);
-				return c.json({ ...options, rpId: new URL(env.PUBLIC_ORIGIN).hostname });
+				return c.json({
+					...options,
+					rpId: new URL(env.PUBLIC_ORIGIN).hostname,
+				});
 			}
 			if (cmd !== "approve") return c.notFound();
 			if (!ordinary(plan)) {

@@ -6,6 +6,8 @@ export interface Address {
 export interface Identity extends Address {
 	id: string;
 	name: string;
+	textSignature?: string;
+	htmlSignature?: string;
 }
 export interface Attachment {
 	blobId: string;
@@ -45,6 +47,8 @@ export interface Email {
 	htmlBody?: { partId: string; type: string }[];
 	bodyValues?: Record<string, { value: string; isTruncated: boolean; isEncodingProblem: boolean }>;
 	duplicateOf?: string | null;
+	"header:List-Unsubscribe:asText"?: string | null;
+	"header:List-Unsubscribe-Post:asText"?: string | null;
 	triage?: {
 		importance: string;
 		category: string;
@@ -52,4 +56,26 @@ export interface Email {
 		keyFacts: { kind: string; value: string }[];
 		replyAsk: string | null;
 	} | null;
+}
+export interface Snippet {
+	emailId: string;
+	subject: string | null;
+	preview: string | null;
+}
+export interface CollabNote {
+	id: string;
+	author: string;
+	body: string;
+	mentions: string[];
+	at: number;
+}
+export interface CollaborationThread {
+	id: string;
+	unseenByAnyone: boolean;
+	needsYou: boolean;
+	latestMentionId: string | null;
+	replyBy: string | null;
+	draftBy: string | null;
+	hasOlderNotes: boolean;
+	notes: CollabNote[];
 }

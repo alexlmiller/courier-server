@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { signOut, start } from "./auth.js";
+import { lockSession, signOut, start } from "./auth.js";
 import { compose, isComposing } from "./compose.js";
 import * as mail from "./mail.js";
 import { panel } from "./panel.js";
@@ -36,10 +36,16 @@ let splits: Split[] = [];
 let tabsVersion = 0;
 let tabsDirty = false;
 let view: mail.PageOptions = {};
-let results: Awaited<ReturnType<typeof mail.page>> = { emails: [], threads: new Map(), total: 0 };
+let results: Awaited<ReturnType<typeof mail.page>> = {
+	emails: [],
+	threads: new Map(),
+	snippets: new Map(),
+	total: 0,
+};
 let position = 0;
 let cursor = 0;
 let reading = false;
+let directThread: { match: Email; emails: Email[] } | null = null;
 let outbox = false;
 let loading = false;
 let updating = false;
@@ -47,18 +53,64 @@ let generation = 0;
 let lastScroll = 0;
 let lastLoad = 0;
 let showPanel = false;
+let stopWatch: (() => void) | null = null;
+let wsRefreshTimer = 0;
+let msgFocus = -1;
+
+function clearReaderHistory() {
+	if (history.state?.reader) history.replaceState(null, "", location.href);
+}
+
+async function openThreadById(emailId: string, threadId: string) {
+	const existing = results.emails.findIndex((e) => e.threadId === threadId);
+	if (existing >= 0) {
+		directThread = null;
+		open(existing);
+		return;
+	}
+	try {
+		const emails = await mail.thread(client, threadId);
+		if (!emails.length) return notify("Conversation is no longer available.");
+		const match = emails.find((e) => e.id === emailId) ?? emails.at(-1);
+		if (!match) return notify("Conversation is no longer available.");
+		directThread = { match, emails };
+		if (!reading) {
+			lastScroll = app.scrollTop;
+			if (!history.state?.reader) history.pushState({ reader: true }, "");
+		}
+		reading = true;
+		msgFocus = -1;
+		render();
+		app.scrollTop = 0;
+	} catch (error) {
+		report(error);
+	}
+}
+
 function updatePanel() {
 	document.querySelector(".panel")?.remove();
-	if (!showPanel || outbox || (!reading && !client.has("tracking"))) return;
+	const current = directThread?.match ?? focused();
+	if (!showPanel || outbox || (!current && !client.has("tracking"))) return;
 	document.body.append(
-		panel(client, reading ? focused() : undefined, senders, togglePanel, (search) => {
-			if (matchMedia("(max-width:740px)").matches) showPanel = false;
-			navigate({ search });
-		}),
+		panel(
+			client,
+			current,
+			senders,
+			togglePanel,
+			(search) => {
+				if (matchMedia("(max-width:740px)").matches) showPanel = false;
+				navigate({ search });
+			},
+			(emailId, threadId) => {
+				if (matchMedia("(max-width:740px)").matches) showPanel = false;
+				void openThreadById(emailId, threadId);
+			},
+		),
 	);
 }
 function togglePanel() {
-	if (outbox || (!reading && !client.has("tracking"))) return;
+	const current = directThread?.match ?? focused();
+	if (outbox || (!current && !client.has("tracking"))) return;
 	showPanel = !showPanel;
 	updatePanel();
 }
@@ -70,8 +122,11 @@ const selected = new Set<string>();
 
 const box = (role: string) => boxes.find((b) => b.role === role);
 const currentBox = () => boxes.find((b) => b.id === view.mailboxId);
-const focused = () => results.emails[cursor];
-const members = (row: Email) => results.threads.get(row.threadId) ?? [row];
+const focused = () => (reading && directThread ? directThread.match : results.emails[cursor]);
+const members = (row: Email) =>
+	reading && directThread && row.threadId === directThread.match.threadId
+		? directThread.emails
+		: (results.threads.get(row.threadId) ?? [row]);
 const targetRows = () => {
 	const current = focused();
 	if (!current || outbox) return [];
@@ -102,6 +157,9 @@ function navigate(next: mail.PageOptions = {}, activity = false, offset = 0) {
 	cursor = 0;
 	position = offset;
 	reading = false;
+	directThread = null;
+	msgFocus = -1;
+	clearReaderHistory();
 	selected.clear();
 	lastScroll = 0;
 	void reload(true);
@@ -132,7 +190,7 @@ async function reload(reset = false) {
 	loading = true;
 	if (reset) {
 		document.querySelector(".panel")?.remove();
-		results = { emails: [], threads: new Map(), total: 0 };
+		results = { emails: [], threads: new Map(), snippets: new Map(), total: 0 };
 		app.replaceChildren(el("div", "empty", "Loading…"));
 	}
 	try {
@@ -157,8 +215,21 @@ async function reload(reset = false) {
 			}
 			results = data;
 			const index = data.emails.findIndex((e) => e.threadId === focus);
-			if (index < 0) reading = false;
-			cursor = index >= 0 ? index : Math.max(0, Math.min(cursor, data.emails.length - 1));
+			if (index >= 0) {
+				cursor = index;
+			} else if (reading && !directThread) {
+				// Auto-advance to the next thread when triaging from reader; leave only when list is empty.
+				if (data.emails.length) {
+					cursor = Math.max(0, Math.min(cursor, data.emails.length - 1));
+					msgFocus = -1;
+				} else {
+					reading = false;
+					clearReaderHistory();
+					cursor = 0;
+				}
+			} else {
+				cursor = Math.max(0, Math.min(cursor, data.emails.length - 1));
+			}
 			for (const tid of selected) if (!data.threads.has(tid)) selected.delete(tid);
 			render();
 		}
@@ -202,9 +273,59 @@ function backHeader(back: () => void) {
 	return el("header", "back-header", button("Back", back, "tiny", "back"));
 }
 
+function knownContacts(): string[] {
+	const seen = new Set<string>();
+	const out: string[] = [];
+	const push = (email?: string | null, name?: string | null) => {
+		const clean = email?.trim();
+		if (!clean?.includes("@")) return;
+		const key = clean.toLowerCase();
+		if (seen.has(key)) return;
+		seen.add(key);
+		const label = name?.trim();
+		out.push(label && !/[<>@,"]/.test(label) ? `${label} <${clean}>` : clean);
+	};
+	for (const e of results.emails) {
+		for (const list of [e.from, e.to, e.cc]) for (const a of list ?? []) push(a.email, a.name);
+	}
+	for (const group of results.threads.values()) {
+		for (const e of group) {
+			for (const list of [e.from, e.to, e.cc]) for (const a of list ?? []) push(a.email, a.name);
+		}
+	}
+	for (const s of senders) push(s.email, s.name);
+	return out;
+}
+
 function write(mode: Mode = "new", email?: Email) {
 	if (client.readOnly || switching) return;
-	compose({ client, canSend, identities: senders, mailboxes: boxes, mode, email, notify, refresh });
+	const inboxId = box("inbox")?.id;
+	const canDone =
+		(mode === "reply" || mode === "all") &&
+		!!email &&
+		!!inboxId &&
+		members(email).some((e) => e.mailboxIds[inboxId]);
+	const owner = client;
+	const targetList = email ? members(email) : [];
+	const snapBoxes = boxes;
+	compose({
+		client,
+		canSend,
+		identities: senders,
+		mailboxes: boxes,
+		mode,
+		email,
+		contacts: knownContacts(),
+		onSendDone: canDone
+			? async () => {
+					if (owner.accountId !== client.accountId) return;
+					await mail.move(owner, targetList, snapBoxes, "archive");
+					tabsDirty = true;
+				}
+			: undefined,
+		notify,
+		refresh,
+	});
 }
 async function respond(mode: Mode) {
 	const row = focused();
@@ -236,9 +357,26 @@ function open(index: number) {
 		// Keep search terms, addresses and message ids out of the URL and browser history.
 		if (!history.state?.reader) history.pushState({ reader: true }, "");
 	}
+	directThread = null;
 	reading = true;
+	msgFocus = -1;
 	render();
 	app.scrollTop = 0;
+}
+
+function stepMessage(delta: number) {
+	const items = Array.from(app.querySelectorAll<HTMLDetailsElement>(".conversation > .message"));
+	if (!items.length) return;
+	if (msgFocus < 0 || msgFocus >= items.length) {
+		msgFocus = delta > 0 ? 0 : items.length - 1;
+	} else {
+		msgFocus = Math.max(0, Math.min(items.length - 1, msgFocus + delta));
+	}
+	const target = items[msgFocus];
+	if (!target) return;
+	target.open = true;
+	target.scrollIntoView({ block: "nearest", behavior: "smooth" });
+	target.querySelector("summary")?.focus();
 }
 
 window.addEventListener("popstate", () => {
@@ -248,6 +386,8 @@ function back() {
 	if (reading) {
 		if (history.state?.reader) history.back();
 		reading = false;
+		directThread = null;
+		msgFocus = -1;
 		render();
 		app.scrollTop = lastScroll;
 		scrollFocus();
@@ -270,6 +410,7 @@ function focus(index: number) {
 	app.querySelector(".row.focus")?.classList.remove("focus");
 	app.querySelectorAll(".row")[index]?.classList.add("focus");
 	scrollFocus();
+	if (showPanel) updatePanel();
 }
 function toggle(index: number) {
 	if (reading || loading || updating) return;
@@ -320,8 +461,10 @@ async function change(
 			return;
 		}
 		selected.clear();
-		if (leave && reading) {
+		if (leave && reading && directThread) {
 			reading = false;
+			directThread = null;
+			clearReaderHistory();
 			app.scrollTop = lastScroll;
 		}
 		await reload();
@@ -347,16 +490,25 @@ function move(role: "archive" | "trash" | "junk" | "inbox") {
 		);
 		return;
 	}
-	const message = { archive: "Marked done", junk: "Moved to Spam", trash: "Moved to Trash" }[role];
+	const message = {
+		archive: "Marked done",
+		junk: "Moved to Spam",
+		trash: "Moved to Trash",
+	}[role];
 	const owner = client,
 		source = boxes;
-	const undo =
-		role === "archive"
-			? () => {
-					if (owner.accountId === client.accountId)
-						void change(() => mail.undoArchive(owner, emails, source), "Returned to Inbox");
-				}
-			: undefined;
+	const snapshots = emails.map((e) => ({
+		...e,
+		mailboxIds: { ...e.mailboxIds },
+	}));
+	const undo = () => {
+		if (owner.accountId !== client.accountId) return;
+		if (role === "archive") {
+			void change(() => mail.undoArchive(owner, snapshots, source), "Returned to Inbox");
+		} else {
+			void change(() => mail.undoMove(owner, snapshots, source, role), "Restored");
+		}
+	};
 	void change(() => mail.move(client, emails, boxes, role), message, true, undo);
 }
 
@@ -376,20 +528,43 @@ function flag(key: "$seen" | "$flagged" | "$important") {
 				: on
 					? "Starred"
 					: "Unstarred";
-	void change(() => mail.keyword(client, emails, key, on), message, key === "$seen" && !on);
+	const owner = client;
+	const prev = emails.map((e) => ({ email: e, had: Boolean(e.keywords[key]) }));
+	const undo = () => {
+		if (owner.accountId !== client.accountId) return;
+		void change(async () => {
+			const toAdd = prev.filter((p) => p.had).map((p) => p.email);
+			const toRemove = prev.filter((p) => !p.had).map((p) => p.email);
+			if (toAdd.length) await mail.keyword(owner, toAdd, key, true);
+			if (toRemove.length) await mail.keyword(owner, toRemove, key, false);
+		}, "Undid change");
+	};
+	void change(() => mail.keyword(client, emails, key, on), message, key === "$seen" && !on, undo);
 }
 function label() {
 	const emails = targets();
+	const owner = client;
 	const actions = boxes
 		.filter((b) => !b.role)
 		.map((b) => {
 			const on = !emails.every((e) => e.mailboxIds[b.id]);
+			const affected = emails.filter((e) => Boolean(e.mailboxIds[b.id]) !== on);
 			return {
 				name: `${on ? "Add" : "Remove"} ${b.name}`,
 				run: () =>
 					void change(
 						() => mail.label(client, emails, b.id, on),
 						on ? "Label added" : "Label removed",
+						false,
+						affected.length
+							? () => {
+									if (owner.accountId !== client.accountId) return;
+									void change(
+										() => mail.label(owner, affected, b.id, !on),
+										on ? "Label removed" : "Label restored",
+									);
+								}
+							: undefined,
 					),
 			};
 		});
@@ -405,14 +580,22 @@ function snooze() {
 	tomorrow.setHours(9, 0, 0, 0);
 	const monday = new Date(tomorrow);
 	monday.setDate(monday.getDate() + ((8 - monday.getDay()) % 7));
+	const owner = client;
 	function until(date: Date) {
+		const list = [...tids];
 		void change(
 			async () => {
-				for (const tid of tids) await mail.snooze(client, tid, date.toISOString());
+				for (const tid of list) await mail.snooze(client, tid, date.toISOString());
 				boxes = await mail.mailboxes(client);
 			},
 			`Snoozed until ${date.toLocaleString()}`,
 			true,
+			() => {
+				if (owner.accountId !== client.accountId) return;
+				void change(async () => {
+					for (const tid of list) await mail.unsnooze(owner, tid);
+				}, "Snooze undone");
+			},
 		);
 	}
 	menu("Snooze until", [
@@ -425,30 +608,36 @@ function snooze() {
 				const input = el("input");
 				input.type = "datetime-local";
 				input.required = true;
+				const pad = (n: number) => String(n).padStart(2, "0");
+				const minDate = new Date(Date.now() + 60_000);
+				input.min = `${minDate.getFullYear()}-${pad(minDate.getMonth() + 1)}-${pad(minDate.getDate())}T${pad(minDate.getHours())}:${pad(minDate.getMinutes())}`;
 				input.setAttribute("aria-label", "Snooze until");
+				const submitSnooze = () => {
+					const d = new Date(input.value);
+					if (!(d > new Date())) {
+						input.setCustomValidity("Choose a future date.");
+						input.reportValidity();
+						return;
+					}
+					palette.close();
+					until(d);
+				};
 				palette.replaceChildren(
 					el(
 						"div",
 						"field",
 						input,
-						button(
-							"Snooze",
-							() => {
-								const d = new Date(input.value);
-								if (!(d > new Date())) {
-									input.setCustomValidity("Choose a future date.");
-									input.reportValidity();
-									return;
-								}
-								palette.close();
-								until(d);
-							},
-							"primary",
-						),
+						button("Snooze", submitSnooze, "primary"),
 						button("Close", () => palette.close(), "tiny", "close"),
 					),
 				);
 				input.oninput = () => input.setCustomValidity("");
+				input.onkeydown = (e) => {
+					if (e.key === "Enter") {
+						e.preventDefault();
+						submitSnooze();
+					}
+				};
 				palette.showModal();
 				input.focus();
 			},
@@ -456,17 +645,32 @@ function snooze() {
 	]);
 }
 
-const done: Action = { name: "Done", image: "check", key: "E", run: () => move("archive") };
+const done: Action = {
+	name: "Done",
+	image: "check",
+	key: "E",
+	run: () => move("archive"),
+};
 const restore: Action = {
 	name: "Move to Inbox",
 	image: "inbox",
 	key: "⇧E",
 	run: () => move("inbox"),
 };
-const trash: Action = { name: "Delete", image: "trash", key: "#", run: () => move("trash") };
+const trash: Action = {
+	name: "Delete",
+	image: "trash",
+	key: "#",
+	run: () => move("trash"),
+};
 const labels: Action = { name: "Label", image: "label", key: "L", run: label };
 const later: Action = { name: "Snooze", image: "clock", key: "H", run: snooze };
-const reply: Action = { name: "Reply", image: "reply", key: "R", run: () => void respond("reply") };
+const reply: Action = {
+	name: "Reply",
+	image: "reply",
+	key: "R",
+	run: () => void respond("reply"),
+};
 const more: Action = { name: "More", image: "more", run: () => commands(true) };
 function star(): Action {
 	return {
@@ -518,7 +722,11 @@ function rowCommands(): Action[] {
 						? [
 								reply,
 								{ name: "Reply all", key: "A", run: () => void respond("all") },
-								{ name: "Forward", key: "F", run: () => void respond("forward") },
+								{
+									name: "Forward",
+									key: "F",
+									run: () => void respond("forward"),
+								},
 							]
 						: []),
 					{ name: "Move to Spam", key: "!", run: () => move("junk") },
@@ -531,6 +739,7 @@ const goKeys: Record<string, string> = {
 	t: "sent",
 	e: "archive",
 	d: "drafts",
+	h: "snoozed",
 	"!": "junk",
 	"#": "trash",
 };
@@ -567,13 +776,25 @@ let leaving = false;
 function logout() {
 	if (isComposing()) return notify("Close your draft before signing out.");
 	if (hasPendingNotes() && !confirm("Sign out and discard unsaved private notes?")) return;
+	stopWatch?.();
+	stopWatch = null;
 	leaving = true;
 	void signOut();
+}
+function lockTab() {
+	if (isComposing()) return notify("Close your draft before locking this tab.");
+	if (hasPendingNotes() && !confirm("Lock this tab and discard unsaved notes?")) return;
+	stopWatch?.();
+	stopWatch = null;
+	lockSession();
 }
 function account() {
 	menu(client.name, [
 		...destinations(),
-		{ name: "My account", run: () => window.open("/admin/", "_blank", "noopener") },
+		{
+			name: "My account",
+			run: () => window.open("/admin/", "_blank", "noopener"),
+		},
 		...(client.shares.length
 			? [
 					{
@@ -583,6 +804,7 @@ function account() {
 				]
 			: []),
 		...themeActions(),
+		{ name: "Lock tab", run: lockTab },
 		{ name: "Sign out", run: logout },
 	]);
 }
@@ -591,12 +813,19 @@ function commands(context = false) {
 		...rowCommands(),
 		...(client.readOnly
 			? []
-			: [{ name: "Compose", image: "compose" as const, key: "C", run: () => write() }]),
+			: [
+					{
+						name: "Compose",
+						image: "compose" as const,
+						key: "C",
+						run: () => write(),
+					},
+				]),
 		{ name: "Search mail", image: "search", key: "/", run: search },
 		...destinations(),
 		...splits.map((s) => ({ name: s.name, run: () => void selectTab(s) })),
 		{ name: "Refresh", image: "refresh", run: refresh },
-		...(!outbox && (reading || client.has("tracking"))
+		...(!outbox && (focused() || client.has("tracking"))
 			? [
 					{
 						name: showPanel ? "Hide side panel" : "Show side panel",
@@ -608,6 +837,7 @@ function commands(context = false) {
 			: []),
 		{ name: "Keyboard shortcuts", key: "?", run: help },
 		...themeActions(),
+		{ name: "Lock tab", run: lockTab },
 		{ name: "Sign out", run: logout },
 	]);
 }
@@ -615,6 +845,12 @@ function help() {
 	menu("Keyboard shortcuts", [
 		{ name: "Next conversation", key: "J", run: () => focus(cursor + 1) },
 		{ name: "Previous conversation", key: "K", run: () => focus(cursor - 1) },
+		{ name: "Next message in thread", key: "N", run: () => stepMessage(1) },
+		{
+			name: "Previous message in thread",
+			key: "P",
+			run: () => stepMessage(-1),
+		},
 		{ name: "Open conversation", key: "↵", run: () => open(cursor) },
 		{ name: "Select conversation", key: "X", run: () => toggle(cursor) },
 		{ name: "Back", key: "Esc", run: back },
@@ -647,7 +883,12 @@ function homeBar() {
 			user,
 			tool({ name: "Search", image: "search", key: "/", run: search }),
 			el("span", "divider"),
-			tool({ name: "Commands", image: "command", key: "⌘K", run: () => commands() }),
+			tool({
+				name: "Commands",
+				image: "command",
+				key: "⌘K",
+				run: () => commands(),
+			}),
 			...(client.readOnly ? [] : [button("Compose", () => write(), "round primary", "compose")]),
 		),
 	);
@@ -679,6 +920,23 @@ function actionBar() {
 		bar.append(tool(reply, "capsule primary reply-button"));
 	return bar;
 }
+/** Safely renders SearchSnippet/get output containing only escaped text and <mark> tags. */
+function snippetNodes(snippet: string | null | undefined, fallback: string): (Node | string)[] {
+	if (!snippet) return [fallback];
+	const parts: (Node | string)[] = [];
+	const decode = (s: string) =>
+		s.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
+	let pos = 0;
+	for (const m of snippet.matchAll(/<mark>([\s\S]*?)<\/mark>/g)) {
+		const idx = m.index ?? 0;
+		if (idx > pos) parts.push(decode(snippet.slice(pos, idx)));
+		parts.push(el("mark", "", decode(m[1] ?? "")));
+		pos = idx + m[0].length;
+	}
+	if (pos < snippet.length) parts.push(decode(snippet.slice(pos)));
+	return parts.length ? parts : [fallback];
+}
+
 function rowNode(row: Email, index: number) {
 	const emails = members(row);
 	const isSelected = selected.has(row.threadId);
@@ -701,11 +959,12 @@ function rowNode(row: Email, index: number) {
 		),
 	);
 	if (emails.length > 1) from.append(el("small", "", String(emails.length)));
+	const snip = view.search ? results.snippets?.get(row.id) : undefined;
 	const subject = el(
 		"span",
 		"cut subject",
-		el("span", "", row.subject || "(No subject)"),
-		el("span", "preview", row.preview),
+		el("span", "", ...snippetNodes(snip?.subject, row.subject || "(No subject)")),
+		el("span", "preview", ...snippetNodes(snip?.preview, row.preview)),
 	);
 	const main = el("button", "summary", from, subject);
 	main.type = "button";
@@ -767,6 +1026,7 @@ function list() {
 	if (isInbox()) {
 		for (const tab of splits) {
 			const item = button(tab.name, () => void selectTab(tab), "tab");
+			item.dataset.label = tab.name;
 			if (tab.accountId) item.title = client.select(tab.accountId).name;
 			item.dataset.split = tab.id;
 			if (tab.id === activeTab()) item.setAttribute("aria-current", "page");
@@ -777,7 +1037,7 @@ function list() {
 		if (view.search) head.append(button("Edit search", search, "tiny", "search"));
 	}
 	const utilities = el("div", "utilities", button("Refresh", refresh, "tiny", "refresh"));
-	if (client.has("tracking")) utilities.append(panelButton());
+	if (results.emails.length || client.has("tracking")) utilities.append(panelButton());
 	head.append(el("div", "spacer"), utilities);
 	const rows = el("section", "rows");
 	rows.setAttribute("aria-label", heading());
@@ -925,6 +1185,11 @@ document.addEventListener("keydown", (event) => {
 				ArrowDown: down,
 				ArrowUp: up,
 			});
+		else
+			Object.assign(keys, {
+				n: () => stepMessage(1),
+				p: () => stepMessage(-1),
+			});
 		for (const action of rowCommands()) if (action.key) keys[action.key.toLowerCase()] = action.run;
 		if (keys["#"]) keys.Backspace = keys["#"];
 		if (primary() === restore) keys.E = restore.run;
@@ -973,6 +1238,34 @@ start(async (next) => {
 		throw new Error("You no longer have access to this draft. Reload to open your own inbox.");
 	if (!(await configure(current && !removed ? next.select(current) : next)))
 		throw new Error("Sign in again to continue.");
+	stopWatch?.();
+	stopWatch = next.watch
+		? next.watch((changed) => {
+				tabsDirty = true;
+				const relevant =
+					Object.hasOwn(changed, client.accountId) ||
+					Object.keys(changed).some((id) => id === client.primary || client.shares.includes(id));
+				if (!relevant) return;
+				clearTimeout(wsRefreshTimer);
+				wsRefreshTimer = window.setTimeout(() => {
+					if (
+						document.hidden ||
+						loading ||
+						updating ||
+						switching ||
+						isComposing() ||
+						selected.size ||
+						document.querySelector("dialog[open]")
+					)
+						return;
+					if (reading) {
+						refreshUnread();
+						return;
+					}
+					void reload();
+				}, 400);
+			})
+		: null;
 	resume(first || !!removed);
 });
 function reconcile() {

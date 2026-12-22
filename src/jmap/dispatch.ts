@@ -61,6 +61,7 @@ import {
 	CAP_TRACKING,
 	CAP_TRIAGE,
 	CAP_UNSUBSCRIBE,
+	CAP_VACATION,
 	CORE_LIMITS,
 	type Invocation,
 	MethodError,
@@ -75,6 +76,7 @@ import { SNOOZE } from "./snooze";
 import { SPAM_RULE } from "./spam";
 import * as sub from "./submission";
 import { unsubscribe } from "./unsubscribe";
+import { vacationGet, vacationSet } from "./vacation";
 
 type Handler = (ctx: sub.SubmissionContext, args: Args) => Args | Promise<Args>;
 
@@ -89,14 +91,20 @@ const METHODS: Record<string, MethodDef> = {
 	"Mailbox/get": { capability: CAP_MAIL, handler: mail.mailboxGet },
 	"Mailbox/changes": { capability: CAP_MAIL, handler: mail.mailboxChanges },
 	"Mailbox/query": { capability: CAP_MAIL, handler: mail.mailboxQuery },
-	"Mailbox/queryChanges": { capability: CAP_MAIL, handler: mail.emailQueryChanges },
+	"Mailbox/queryChanges": {
+		capability: CAP_MAIL,
+		handler: mail.emailQueryChanges,
+	},
 	"Mailbox/set": { capability: CAP_MAIL, handler: mail.mailboxSet },
 	"Thread/get": { capability: CAP_MAIL, handler: mail.threadGet },
 	"Thread/changes": { capability: CAP_MAIL, handler: mail.threadChanges },
 	"Email/get": { capability: CAP_MAIL, handler: mail.emailGet },
 	"Email/changes": { capability: CAP_MAIL, handler: mail.emailChanges },
 	"Email/query": { capability: CAP_MAIL, handler: mail.emailQuery },
-	"Email/queryChanges": { capability: CAP_MAIL, handler: mail.emailQueryChanges },
+	"Email/queryChanges": {
+		capability: CAP_MAIL,
+		handler: mail.emailQueryChanges,
+	},
 	"Email/set": { capability: CAP_MAIL, handler: mail.emailSet },
 	"Email/unsubscribe": { capability: CAP_UNSUBSCRIBE, handler: unsubscribe },
 	"Email/import": { capability: CAP_MAIL, handler: mail.emailImport },
@@ -104,28 +112,63 @@ const METHODS: Record<string, MethodDef> = {
 	"SearchSnippet/get": { capability: CAP_MAIL, handler: mail.searchSnippetGet },
 	"Sender/get": { capability: CAP_OUTBOUND, handler: sub.senderGet },
 	"Identity/get": { capability: CAP_SUBMISSION, handler: sub.identityGet },
-	"Identity/changes": { capability: CAP_SUBMISSION, handler: sub.identityChanges },
+	"Identity/changes": {
+		capability: CAP_SUBMISSION,
+		handler: sub.identityChanges,
+	},
 	"Identity/set": { capability: CAP_SUBMISSION, handler: sub.identitySet },
-	"EmailSubmission/get": { capability: CAP_SUBMISSION, handler: sub.submissionGet },
-	"EmailSubmission/changes": { capability: CAP_SUBMISSION, handler: sub.submissionChanges },
+	"EmailSubmission/get": {
+		capability: CAP_SUBMISSION,
+		handler: sub.submissionGet,
+	},
+	"EmailSubmission/changes": {
+		capability: CAP_SUBMISSION,
+		handler: sub.submissionChanges,
+	},
 	// Handled in runRequest: it can add an implicit Email/set response.
 	"EmailSubmission/set": {
 		capability: CAP_SUBMISSION,
 		handler: async (ctx, args) => (await sub.submissionSet(ctx, args)).response,
 	},
-	"EmailSubmission/query": { capability: CAP_SUBMISSION, handler: sub.submissionQuery },
-	"EmailSubmission/queryChanges": { capability: CAP_SUBMISSION, handler: mail.emailQueryChanges },
-	"Collaboration/get": { capability: CAP_COLLABORATION, handler: collaborationGet },
-	"Collaboration/set": { capability: CAP_COLLABORATION, handler: collaborationSet },
+	"EmailSubmission/query": {
+		capability: CAP_SUBMISSION,
+		handler: sub.submissionQuery,
+	},
+	"EmailSubmission/queryChanges": {
+		capability: CAP_SUBMISSION,
+		handler: mail.emailQueryChanges,
+	},
+	"VacationResponse/get": { capability: CAP_VACATION, handler: vacationGet },
+	"VacationResponse/set": { capability: CAP_VACATION, handler: vacationSet },
+	"Collaboration/get": {
+		capability: CAP_COLLABORATION,
+		handler: collaborationGet,
+	},
+	"Collaboration/set": {
+		capability: CAP_COLLABORATION,
+		handler: collaborationSet,
+	},
 	"ThreadNote/get": { capability: CAP_THREAD_NOTES, handler: notes.noteGet },
-	"ThreadNote/changes": { capability: CAP_THREAD_NOTES, handler: notes.noteChanges },
-	"ThreadNote/query": { capability: CAP_THREAD_NOTES, handler: notes.noteQuery },
-	"ThreadNote/queryChanges": { capability: CAP_THREAD_NOTES, handler: notes.noteQueryChanges },
+	"ThreadNote/changes": {
+		capability: CAP_THREAD_NOTES,
+		handler: notes.noteChanges,
+	},
+	"ThreadNote/query": {
+		capability: CAP_THREAD_NOTES,
+		handler: notes.noteQuery,
+	},
+	"ThreadNote/queryChanges": {
+		capability: CAP_THREAD_NOTES,
+		handler: notes.noteQueryChanges,
+	},
 	"ThreadNote/set": { capability: CAP_THREAD_NOTES, handler: notes.noteSet },
 	"AuditEntry/get": { capability: CAP_AUDIT, handler: audit.auditGet },
 	"AuditEntry/changes": { capability: CAP_AUDIT, handler: audit.auditChanges },
 	"AuditEntry/query": { capability: CAP_AUDIT, handler: audit.auditQuery },
-	"AuditEntry/queryChanges": { capability: CAP_AUDIT, handler: notes.noteQueryChanges },
+	"AuditEntry/queryChanges": {
+		capability: CAP_AUDIT,
+		handler: notes.noteQueryChanges,
+	},
 	...objectMethods(SETTING, CAP_SETTINGS),
 	...objectMethods(SNOOZE, CAP_SNOOZE),
 	...objectMethods(CALENDAR_FEED, CAP_CALENDAR),
@@ -197,7 +240,10 @@ const METHODS: Record<string, MethodDef> = {
 						);
 						ctx.scheduled?.();
 					} catch (e) {
-						notCreated[cid] = { type: "invalidProperties", description: (e as Error).message };
+						notCreated[cid] = {
+							type: "invalidProperties",
+							description: (e as Error).message,
+						};
 					}
 				}
 			}
@@ -212,7 +258,10 @@ const METHODS: Record<string, MethodDef> = {
 							notUpdated[id] = { type: "notFound" };
 						}
 					} else {
-						notUpdated[id] = { type: "invalidProperties", description: "use resync or fullResync" };
+						notUpdated[id] = {
+							type: "invalidProperties",
+							description: "use resync or fullResync",
+						};
 					}
 				}
 			}
@@ -237,9 +286,18 @@ const METHODS: Record<string, MethodDef> = {
 	...objectMethods(REPLY_OWED, CAP_TRIAGE),
 	...objectMethods(TRIAGE_CORRECTION, CAP_TRIAGE),
 	...objectMethods(TRIAGE_SUGGESTION, CAP_TRIAGE),
-	"TriageReport/get": { capability: CAP_TRIAGE, handler: triageReportMethods.get },
-	"TriageReport/changes": { capability: CAP_TRIAGE, handler: triageReportMethods.changes },
-	"TriageReport/query": { capability: CAP_TRIAGE, handler: triageReportMethods.query },
+	"TriageReport/get": {
+		capability: CAP_TRIAGE,
+		handler: triageReportMethods.get,
+	},
+	"TriageReport/changes": {
+		capability: CAP_TRIAGE,
+		handler: triageReportMethods.changes,
+	},
+	"TriageReport/query": {
+		capability: CAP_TRIAGE,
+		handler: triageReportMethods.query,
+	},
 	"TriageReport/queryChanges": {
 		capability: CAP_TRIAGE,
 		handler: triageReportMethods.queryChanges,
@@ -366,9 +424,18 @@ const METHODS: Record<string, MethodDef> = {
 		},
 	},
 	...objectMethods(SPAM_RULE, CAP_SPAM),
-	"TrackingEvent/get": { capability: CAP_TRACKING, handler: trackingEventMethods.get },
-	"TrackingEvent/changes": { capability: CAP_TRACKING, handler: trackingEventMethods.changes },
-	"TrackingEvent/query": { capability: CAP_TRACKING, handler: trackingEventQuery },
+	"TrackingEvent/get": {
+		capability: CAP_TRACKING,
+		handler: trackingEventMethods.get,
+	},
+	"TrackingEvent/changes": {
+		capability: CAP_TRACKING,
+		handler: trackingEventMethods.changes,
+	},
+	"TrackingEvent/query": {
+		capability: CAP_TRACKING,
+		handler: trackingEventQuery,
+	},
 	// docs/extensions/calendar.md "Event alerts".
 	"EventAlert/snooze": {
 		capability: CAP_CALENDAR,
@@ -441,6 +508,7 @@ const KNOWN_CAPABILITIES = new Set([
 	CAP_TRIAGE,
 	CAP_TRACKING,
 	CAP_UNSUBSCRIBE,
+	CAP_VACATION,
 	CAP_SPAM,
 	"urn:ietf:params:jmap:websocket",
 ]);
@@ -498,6 +566,8 @@ const TEXT_KEYS = new Set([
 	"description",
 	"textSignature",
 	"htmlSignature",
+	"textBody",
+	"htmlBody",
 	"body",
 	"text",
 	"title",
@@ -713,7 +783,11 @@ export async function runRequest(ctx: sub.SubmissionContext, req: JmapRequest): 
 			if (e instanceof MethodError) {
 				responses.push([
 					"error",
-					{ type: e.type, ...(e.description ? { description: e.description } : {}), ...e.extra },
+					{
+						type: e.type,
+						...(e.description ? { description: e.description } : {}),
+						...e.extra,
+					},
 					callId,
 				]);
 			} else {
@@ -740,6 +814,7 @@ const PROPERTY_FILTERED = new Set([
 	"EmailSubmission/get",
 	"ThreadNote/get",
 	"AuditEntry/get",
+	"VacationResponse/get",
 ]);
 
 function filterProperties(result: Args, properties: unknown): void {

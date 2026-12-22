@@ -739,22 +739,58 @@ function integrations(){
  row(services,'Email sending',state.emailBound?null:'Install with --send',state.emailBound?pill('Installed','green'):pill('Not installed'));
 }
 function recovery(all){
+ const epochsCard=panel('Available backup epochs','Select a real backup epoch below to fill the Restore form.');
+ const epochsList=el('div','Loading backup epochs…','muted');
+ epochsCard.append(epochsList);
  const backup=panel('Back up a mailbox','Keep the backup epoch and directory reference for recovery.');
  form(backup,'backup',[['account','Mailbox',all]],'Back up',async input=>{
   const result=await api('backup',{input});
   notice('Backup complete\nEpoch · '+result.epoch+'\nDirectory · '+result.directory);
+  loadEpochs();
  });
  const restore=panel('Restore in quarantine','Choose a new object ID. The live mailbox keeps running.');
- form(restore,'restore',[['account','Mailbox',all],['epoch','Backup epoch'],['target','New object ID']],'Restore',async input=>notice('Restore report\n'+JSON.stringify(await api('restore',{input}),null,2)));
+ const restoreForm=form(restore,'restore',[['account','Mailbox',all],['epoch','Backup epoch'],['target','New object ID']],'Restore',async input=>notice('Restore report\n'+JSON.stringify(await api('restore',{input}),null,2)));
  const activate=panel('Activate a restore','Pause writes and check the restore report first. Review held sends individually.');
  form(activate,'activate',[['account','Mailbox',all],['target','Restored object ID']],'Review activation');
+ function loadEpochs(){
+  fetch('/admin/server/epochs',{headers:{accept:'application/json'}}).then(r=>r.ok?r.json():null).then(data=>{
+   epochsList.replaceChildren();
+   epochsList.className='';
+   if(!data?.mailboxes?.length){epochsList.append(el('p','No backup epochs found yet. Run Back up above first.','empty'));return}
+   for(const m of data.mailboxes){
+    const controls=el('div',null,'controls');
+    if(m.epochs?.length){
+     for(const ep of m.epochs.slice(0,4)){
+      const label=ep.epoch+(ep.lastBackupAt?' · '+new Date(ep.lastBackupAt).toLocaleDateString():'');
+      controls.append(btn(label,()=>{
+       restoreForm.elements.namedItem('account').value=m.id;
+       restoreForm.elements.namedItem('epoch').value=ep.epoch;
+       restoreForm.elements.namedItem('target').focus();
+      },'sm'));
+     }
+    }else if(m.currentEpoch){
+     controls.append(btn(m.currentEpoch,()=>{
+      restoreForm.elements.namedItem('account').value=m.id;
+      restoreForm.elements.namedItem('epoch').value=m.currentEpoch;
+      restoreForm.elements.namedItem('target').focus();
+     },'sm'));
+    }else{
+     controls.append(pill(m.unavailable?'Unavailable':'No backups yet'));
+    }
+    const sub=(m.currentEpoch?'Current epoch '+m.currentEpoch:'No epoch yet')+(m.lastBackupAt?' · Last backup '+new Date(m.lastBackupAt).toLocaleString():'');
+    row(epochsList,m.address,sub,controls);
+   }
+  }).catch(()=>{epochsList.textContent='Could not load backup epochs.'});
+ }
+ loadEpochs();
 }
 function changes(){
  const log=panel('Server approvals','Compare logins under Cloudflare Access to verify the current policy.');
  const labels={account:'Account created',sharedInbox:'Shared inbox and permissions created',role:'Role changed',suspend:'Account status changed',access:'Access sync',share:'Shared inbox access',routing:'Incoming mail',alias:'Mail alias',sending:'Outgoing mail',clients:'Client protocols',secret:'Server credential',activate:'Restore activation',apps:'App links',signOut:'Agent sign-out'};
  if(!state.audit.length)log.append(el('p','No approved changes yet.','empty'));
  for(const item of state.audit){
-  const title=(item.cancelled?'Restore cancelled':labels[item.op]||item.op)+(item.account?' · '+address(item.account)+' → '+roles[item.role]:'');
+  const suffix=item.detail?' · '+item.detail:(item.account?' · '+address(item.account)+' → '+roles[item.role]:'');
+  const title=(item.cancelled?'Restore cancelled':labels[item.op]||item.op)+suffix;
   row(log,title,address(item.by)+' · '+(item.actor==='browser'?'Browser':item.actor),el('small',new Date(item.at).toLocaleString()));
  }
 }

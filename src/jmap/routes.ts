@@ -33,6 +33,7 @@ import {
 	CAP_TRACKING,
 	CAP_TRIAGE,
 	CAP_UNSUBSCRIBE,
+	CAP_VACATION,
 	CAP_WEBSOCKET,
 	CORE_LIMITS,
 } from "./protocol";
@@ -57,7 +58,19 @@ function accountChecksGrant(req: Request, path: string): boolean {
 	return path === "/jmap/ws" && req.headers.get("upgrade")?.toLowerCase() === "websocket";
 }
 
+function isWsTicketUpgrade(req: Request, path: string): boolean {
+	if (path !== "/jmap/ws" || req.method !== "GET") return false;
+	if (req.headers.get("upgrade")?.toLowerCase() !== "websocket") return false;
+	if (req.headers.get("authorization")) return false;
+	const ticket = new URL(req.url).searchParams.get("ticket");
+	return typeof ticket === "string" && ticket.length >= 16 && ticket.length <= 128;
+}
+
 jmapRoutes.use("/jmap/*", async (c, next) => {
+	if (isWsTicketUpgrade(c.req.raw, c.req.path)) {
+		await next();
+		return;
+	}
 	const auth = await authenticateSession(c.req.raw, c.env, {
 		revocationCheckedByAccount: !c.env.HOUSEHOLD && accountChecksGrant(c.req.raw, c.req.path),
 	});
@@ -75,6 +88,7 @@ export function session(env: Env, origin: string) {
 			[CAP_CORE]: CORE_LIMITS,
 			[CAP_MAIL]: {},
 			[CAP_SUBMISSION]: {},
+			[CAP_VACATION]: {},
 			[CAP_WEBSOCKET]: { url: `${wsOrigin}/jmap/ws`, supportsPush: true },
 			[CAP_THREAD_NOTES]: { maxBodyLength: MAX_NOTE_BYTES },
 			[CAP_OUTBOUND]: {},
@@ -107,6 +121,7 @@ export function session(env: Env, origin: string) {
 						maxDelayedSend: MAX_DELAYED_SEND,
 						submissionExtensions: { FUTURERELEASE: [] },
 					},
+					[CAP_VACATION]: {},
 					[CAP_THREAD_NOTES]: { maxBodyLength: MAX_NOTE_BYTES },
 					[CAP_OUTBOUND]: {},
 					[CAP_AUDIT]: {},
@@ -143,6 +158,7 @@ export function session(env: Env, origin: string) {
 		primaryAccounts: {
 			[CAP_MAIL]: id,
 			[CAP_SUBMISSION]: id,
+			[CAP_VACATION]: id,
 			[CAP_THREAD_NOTES]: id,
 			[CAP_AUDIT]: id,
 			[CAP_SETTINGS]: id,
@@ -176,7 +192,11 @@ jmapRoutes.post("/jmap/api", async (c) => {
 	const bytes = await readCapped(c.req.raw, CORE_LIMITS.maxSizeRequest);
 	if (!bytes) {
 		return c.json(
-			{ type: "urn:ietf:params:jmap:error:limit", status: 400, limit: "maxSizeRequest" },
+			{
+				type: "urn:ietf:params:jmap:error:limit",
+				status: 400,
+				limit: "maxSizeRequest",
+			},
 			400,
 		);
 	}
@@ -185,7 +205,11 @@ jmapRoutes.post("/jmap/api", async (c) => {
 		body = JSON.parse(new TextDecoder().decode(bytes));
 	} catch {
 		return c.json(
-			{ type: "urn:ietf:params:jmap:error:notJSON", status: 400, detail: "Body is not JSON" },
+			{
+				type: "urn:ietf:params:jmap:error:notJSON",
+				status: 400,
+				detail: "Body is not JSON",
+			},
 			400,
 		);
 	}
@@ -264,14 +288,25 @@ jmapRoutes.get("/jmap/download/:accountId/:blobId/:name", async (c) => {
 	return new Response(download.body, { headers });
 });
 
+jmapRoutes.post("/jmap/ws-ticket", async (c) => {
+	const ticket = await account(c.env).issueWsTicket(c.get("actor"), c.get("session"));
+	return c.json({ ticket }, 200, { "cache-control": "no-store" });
+});
+
 jmapRoutes.get("/jmap/ws", async (c) => {
 	if (c.req.header("upgrade")?.toLowerCase() !== "websocket")
 		return c.text("Expected WebSocket", 426);
 	// The AccountDO runs WebSocket requests as this actor, until the token expires or its grant is
 	// revoked. The headers are set here, never taken from the client; the middleware above
-	// authenticated the request.
+	// authenticated the request (or delegated single-use ticket validation to AccountDO).
 	const req = new Request(c.req.raw);
-	req.headers.set("x-actor", JSON.stringify(c.get("actor")));
-	req.headers.set("x-session", JSON.stringify(c.get("session")));
+	req.headers.delete("x-actor");
+	req.headers.delete("x-session");
+	const actor = c.get("actor");
+	const sess = c.get("session");
+	if (actor && sess) {
+		req.headers.set("x-actor", JSON.stringify(actor));
+		req.headers.set("x-session", JSON.stringify(sess));
+	}
 	return account(c.env).fetch(req);
 });

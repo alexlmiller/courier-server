@@ -2,7 +2,7 @@
 // Online JMAP reads and actions. Rows are matching messages, one per thread. Only an
 // explicitly opened message requests body values from the server.
 import type { Client } from "./client.js";
-import type { Email, Mailbox } from "./types.js";
+import type { CollaborationThread, Email, Mailbox, Snippet } from "./types.js";
 
 type Args = Record<string, unknown>;
 type List<T> = { list: T[] };
@@ -119,7 +119,11 @@ function summaryProperties(client: Client) {
 }
 
 function normalize(email: Email): Email {
-	return { ...email, subject: email.subject ?? "", preview: email.preview ?? "" };
+	return {
+		...email,
+		subject: email.subject ?? "",
+		preview: email.preview ?? "",
+	};
 }
 
 async function summaries(client: Client, ids: string[]): Promise<Email[]> {
@@ -168,8 +172,9 @@ async function readThreads(client: Client, threadIds: string[], known: Email[]) 
 }
 
 export async function page(client: Client, options: PageOptions = {}) {
+	const filter = searchFilter(options);
 	const { ids, total } = await client.call<Query>("Email/query", {
-		filter: searchFilter(options),
+		filter,
 		sort: [{ property: "receivedAt", isAscending: false }],
 		collapseThreads: true,
 		position: options.position ?? 0,
@@ -177,12 +182,21 @@ export async function page(client: Client, options: PageOptions = {}) {
 		calculateTotal: true,
 	});
 	const emails = await summaries(client, ids);
-	const threads = await readThreads(
-		client,
-		emails.map((e) => e.threadId),
-		emails,
-	);
-	return { emails, total, threads };
+	const [threads, snippetList] = await Promise.all([
+		readThreads(
+			client,
+			emails.map((e) => e.threadId),
+			emails,
+		),
+		options.search?.trim() && ids.length
+			? client
+					.call<List<Snippet>>("SearchSnippet/get", { filter, emailIds: ids })
+					.then((r) => r.list)
+					.catch(() => [] as Snippet[])
+			: Promise.resolve([] as Snippet[]),
+	]);
+	const snippets = new Map(snippetList.map((s) => [s.emailId, s]));
+	return { emails, total, threads, snippets };
 }
 
 export async function thread(client: Client, threadId: string): Promise<Email[]> {
@@ -204,6 +218,8 @@ export async function message(client: Client, emailId: string): Promise<Email> {
 			"textBody",
 			"htmlBody",
 			"bodyValues",
+			"header:List-Unsubscribe:asText",
+			"header:List-Unsubscribe-Post:asText",
 		],
 		bodyProperties: ["partId", "blobId", "name", "type", "size", "disposition", "cid"],
 		fetchTextBodyValues: true,
@@ -346,6 +362,42 @@ export async function undoArchive(client: Client, emails: Email[], boxes: Mailbo
 	);
 }
 
+export async function undoMove(
+	client: Client,
+	emails: Email[],
+	boxes: Mailbox[],
+	targetRole: "trash" | "junk",
+) {
+	const target = boxes.find((b) => b.role === targetRole);
+	if (!target) throw new Error(`Missing ${targetRole} mailbox.`);
+	let skipped = false;
+	for (let i = 0; i < emails.length; i += maxObjects) {
+		const batch = emails.slice(i, i + maxObjects);
+		const { list, state } = await client.call<List<Membership> & { state: string }>("Email/get", {
+			ids: batch.map((e) => e.id),
+			properties: ["id", "mailboxIds", "keywords"],
+		});
+		const byId = new Map(list.map((e) => [e.id, e]));
+		const updates: Record<string, Record<string, unknown>> = {};
+		for (const before of batch) {
+			const current = byId.get(before.id);
+			if (!current?.mailboxIds[target.id]) {
+				skipped = true;
+				continue;
+			}
+			const restoredIds: Record<string, true> = { ...before.mailboxIds };
+			if (!Object.keys(restoredIds).length) {
+				skipped = true;
+				continue;
+			}
+			updates[before.id] = { mailboxIds: restoredIds };
+		}
+		if (Object.keys(updates).length)
+			await set(client, "Email/set", { update: updates, ifInState: state });
+	}
+	if (skipped) throw new Error("Some messages changed elsewhere and were left alone.");
+}
+
 // A custom folder is a label. Preserve it, and only remove Archive when
 // returning that message to Inbox. Spam corrections require an explicit
 // Junk view or a matching message there, never a sibling in a label view.
@@ -420,9 +472,66 @@ export async function addNote(client: Client, threadId: string, body: string) {
 	await set(client, "ThreadNote/set", { create: { note: { threadId, body } } });
 }
 
+export async function updateNote(client: Client, noteId: string, body: string) {
+	if (!client.has("thread-notes")) throw new Error("Notes are unavailable.");
+	if (!body.trim()) throw new Error("Enter a note.");
+	await set(client, "ThreadNote/set", { update: { [noteId]: { body } } });
+}
+
+export async function deleteNote(client: Client, noteId: string) {
+	if (!client.has("thread-notes")) throw new Error("Notes are unavailable.");
+	await set(client, "ThreadNote/set", { destroy: [noteId] });
+}
+
+export async function unsubscribe(client: Client, emailId: string) {
+	if (!client.has("unsubscribe")) throw new Error("One-click unsubscribe is unavailable.");
+	return client.call<{ status: string }>("Email/unsubscribe", { emailId });
+}
+
+export async function collaboration(client: Client, threadId: string) {
+	if (!client.has("collaboration")) return null;
+	const res = await client.call<{
+		memberId: string;
+		members: string[];
+		canPost: boolean;
+		list: CollaborationThread[];
+	}>("Collaboration/get", { ids: [threadId] });
+	const item = res.list[0];
+	if (!item) return null;
+	return {
+		memberId: res.memberId,
+		members: res.members,
+		canPost: res.canPost,
+		thread: item,
+	};
+}
+
+export async function addCollaborationNote(
+	client: Client,
+	threadId: string,
+	body: string,
+	mentions: string[] = [],
+) {
+	if (!client.has("collaboration")) throw new Error("Shared notes are unavailable.");
+	if (!body.trim()) throw new Error("Enter a note.");
+	await set(client, "Collaboration/set", {
+		create: {
+			n: {
+				threadId,
+				clientId: crypto.randomUUID(),
+				body: body.trim(),
+				mentions,
+			},
+		},
+	});
+}
+
 async function snoozeId(client: Client, threadId: string) {
 	if (!client.has("snooze")) throw new Error("Snooze is unavailable.");
-	const { ids } = await client.call<Query>("Snooze/query", { filter: { threadId }, limit: 1 });
+	const { ids } = await client.call<Query>("Snooze/query", {
+		filter: { threadId },
+		limit: 1,
+	});
 	return ids[0];
 }
 
@@ -432,6 +541,21 @@ export async function snooze(client: Client, threadId: string, until: string) {
 		client,
 		"Snooze/set",
 		id ? { update: { [id]: { until } } } : { create: { snooze: { threadId, until } } },
+	);
+}
+
+export async function remindIfNoReply(client: Client, threadId: string, until: string) {
+	const id = await snoozeId(client, threadId);
+	await set(
+		client,
+		"Snooze/set",
+		id
+			? { update: { [id]: { until, returnOnReply: true, followUp: true } } }
+			: {
+					create: {
+						snooze: { threadId, until, returnOnReply: true, followUp: true },
+					},
+				},
 	);
 }
 

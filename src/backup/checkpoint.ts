@@ -184,7 +184,12 @@ export async function writeCheckpoint(
 ): Promise<Manifest> {
 	const prefix = checkpointPrefix(info.epoch, info.journalId);
 	const gen = generation();
-	const m: Manifest = { format: 1, ...info, createdAt: new Date().toISOString(), files: [] };
+	const m: Manifest = {
+		format: 1,
+		...info,
+		createdAt: new Date().toISOString(),
+		files: [],
+	};
 	for (const p of pages(sql)) await putPage(bucket, prefix, gen, p, m);
 	return putManifest(bucket, prefix, gen, m, hmacKey);
 }
@@ -199,7 +204,12 @@ export function snapshotCheckpoint(
 	const all = [...pages(sql)];
 	const prefix = checkpointPrefix(info.epoch, info.journalId);
 	const gen = generation();
-	const m: Manifest = { format: 1, ...info, createdAt: new Date().toISOString(), files: [] };
+	const m: Manifest = {
+		format: 1,
+		...info,
+		createdAt: new Date().toISOString(),
+		files: [],
+	};
 	return (async () => {
 		for (const p of all) await putPage(bucket, prefix, gen, p, m);
 		return putManifest(bucket, prefix, gen, m, hmacKey);
@@ -293,6 +303,72 @@ export async function latestCheckpoint(
 	return null;
 }
 
+export interface BackupEpochSummary {
+	epoch: string;
+	latestJournalId: number;
+	lastBackupAt: string | null;
+}
+
+/**
+ * Lists available backup epochs under `ckpt/` with their newest checkpoint journal ID and upload
+ * timestamp, newest first. Used by the Recovery admin page so operators can pick a real epoch.
+ */
+export async function listBackupEpochs(bucket: R2Bucket): Promise<BackupEpochSummary[]> {
+	const epochs: string[] = [];
+	let cursor: string | undefined;
+	do {
+		const page = await bucket.list({
+			prefix: "ckpt/",
+			delimiter: "/",
+			...(cursor ? { cursor } : {}),
+		});
+		for (const p of page.delimitedPrefixes) {
+			const m = /^ckpt\/([^/]+)\/$/.exec(p);
+			if (m?.[1]) epochs.push(m[1]);
+		}
+		cursor = page.truncated ? page.cursor : undefined;
+	} while (cursor);
+
+	const out: BackupEpochSummary[] = [];
+	for (const epoch of epochs) {
+		let latestId = -1;
+		let idCursor: string | undefined;
+		do {
+			const page = await bucket.list({
+				prefix: `ckpt/${epoch}/`,
+				delimiter: "/",
+				...(idCursor ? { cursor: idCursor } : {}),
+			});
+			for (const p of page.delimitedPrefixes) {
+				const m = /\/(\d{12})\/$/.exec(p);
+				if (m) latestId = Math.max(latestId, Number(m[1]));
+			}
+			idCursor = page.truncated ? page.cursor : undefined;
+		} while (idCursor);
+		if (latestId < 0) continue;
+		const prefix = checkpointPrefix(epoch, latestId);
+		const manifests: R2Object[] = [];
+		let at: string | undefined;
+		do {
+			const page = await bucket.list({
+				prefix: `${prefix}manifest.`,
+				...(at ? { cursor: at } : {}),
+			});
+			manifests.push(...page.objects.filter((o) => checkpointFile(o.key)?.manifest));
+			at = page.truncated ? page.cursor : undefined;
+		} while (at);
+		manifests.sort(byPublication);
+		const newest = manifests[0];
+		out.push({
+			epoch,
+			latestJournalId: latestId,
+			lastBackupAt: newest ? newest.uploaded.toISOString() : null,
+		});
+	}
+	out.sort((a, b) => (b.lastBackupAt ?? "").localeCompare(a.lastBackupAt ?? ""));
+	return out;
+}
+
 /** A file the manifest names is missing or fails its checks: no load of this write succeeds. */
 export class CorruptCheckpoint extends Error {}
 
@@ -366,7 +442,10 @@ export function knownTables(sql: SqlStorage): KnownTables {
 	return new Map(
 		[...checkpointTables(sql), { name: "sqlite_sequence", rowid: false }].map((t) => [
 			t.name,
-			{ rowid: t.rowid, cols: new Set(columnsOf(sql, t.name).map((c) => c.name)) },
+			{
+				rowid: t.rowid,
+				cols: new Set(columnsOf(sql, t.name).map((c) => c.name)),
+			},
 		]),
 	);
 }
@@ -434,12 +513,20 @@ export async function checkPage(
 ): Promise<PageCheck> {
 	const table = known ? known.get(f.table) : null;
 	if (table === undefined)
-		return { ok: false, error: `${f.key}: unknown table ${f.table}`, schema: true };
+		return {
+			ok: false,
+			error: `${f.key}: unknown table ${f.table}`,
+			schema: true,
+		};
 	if ((await sha256Hex(bytes)) !== f.sha256)
 		return { ok: false, error: `${f.key} checksum mismatch`, schema: false };
 	const [head, ...lines] = new TextDecoder().decode(bytes).split("\n").filter(Boolean);
 	if (lines.length !== f.rows)
-		return { ok: false, error: `${f.key} has ${lines.length} rows, not ${f.rows}`, schema: false };
+		return {
+			ok: false,
+			error: `${f.key} has ${lines.length} rows, not ${f.rows}`,
+			schema: false,
+		};
 	let names: unknown;
 	let rows: Encoded[][];
 	try {
@@ -456,10 +543,18 @@ export async function checkPage(
 	)
 		return { ok: false, error: `${f.key}: no column header`, schema: false };
 	if (table && !names.every((c) => table.cols.has(c) || (c === "_rowid_" && table.rowid)))
-		return { ok: false, error: `${f.key}: columns don't match table ${f.table}`, schema: true };
+		return {
+			ok: false,
+			error: `${f.key}: columns don't match table ${f.table}`,
+			schema: true,
+		};
 	const columns = (names as string[]).map((c) => (c === "_rowid_" ? "rowid" : `"${c}"`));
 	if (rows.some((r) => !Array.isArray(r) || r.length !== columns.length))
-		return { ok: false, error: `${f.key}: a row doesn't match its columns`, schema: false };
+		return {
+			ok: false,
+			error: `${f.key}: a row doesn't match its columns`,
+			schema: false,
+		};
 	return { ok: true, columns, rows };
 }
 

@@ -8,6 +8,7 @@ export type Invocation = [string, Args, string];
 export const CAP_CORE = "urn:ietf:params:jmap:core";
 export const CAP_MAIL = "urn:ietf:params:jmap:mail";
 export const CAP_SUBMISSION = "urn:ietf:params:jmap:submission";
+export const CAP_VACATION = "urn:ietf:params:jmap:vacationresponse";
 export const CAP_WEBSOCKET = "urn:ietf:params:jmap:websocket";
 export const CAP_ACTIVITY = "https://alexmiller.net/jmap/activity";
 export const CAP_COLLABORATION = "https://alexmiller.net/jmap/collaboration";
@@ -110,7 +111,11 @@ export function resolveReferences(args: Args, responses: Invocation[]): Args {
 		const name = key.slice(1);
 		if (Object.hasOwn(args, name))
 			throw new MethodError("invalidArguments", `both ${name} and #${name}`);
-		const ref = value as { resultOf?: unknown; name?: unknown; path?: unknown } | null;
+		const ref = value as {
+			resultOf?: unknown;
+			name?: unknown;
+			path?: unknown;
+		} | null;
 		if (
 			!ref ||
 			typeof ref !== "object" ||
@@ -161,7 +166,12 @@ export function resultMap<T = unknown>(): Record<string, T> {
 
 /** `obj[key] = value` as an own property, even for `"__proto__"` (never sets the prototype). */
 export function setOwn(obj: object, key: string, value: unknown): void {
-	Object.defineProperty(obj, key, { value, enumerable: true, writable: true, configurable: true });
+	Object.defineProperty(obj, key, {
+		value,
+		enumerable: true,
+		writable: true,
+		configurable: true,
+	});
 }
 
 /**
@@ -257,7 +267,11 @@ export function sortArgs(args: Args, sortable: string[]): Comparator[] {
 			throw new MethodError("invalidArguments", "sort isAscending");
 		const checked = checkCollation(collation);
 		if (!out.some((o) => o.property === property))
-			out.push({ property, isAscending: isAscending !== false, collation: checked });
+			out.push({
+				property,
+				isAscending: isAscending !== false,
+				collation: checked,
+			});
 	}
 	return out;
 }
@@ -335,7 +349,12 @@ export function pagedQuery(
 		total = count();
 		position = Math.max(0, total + position);
 	}
-	const out: { position: number; ids: string[]; total?: number; limit?: number } = {
+	const out: {
+		position: number;
+		ids: string[];
+		total?: number;
+		limit?: number;
+	} = {
 		position,
 		ids: fetch(limit, position),
 	};

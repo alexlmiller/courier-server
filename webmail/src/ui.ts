@@ -78,13 +78,23 @@ export function tool({ name, key, image, run }: Action, cls = "") {
 
 const toast = required("toast");
 let timer = 0;
+let countdownTimer = 0;
 let undo: (() => void) | undefined;
-export function notify(message: string, action?: string, run?: () => void) {
+export function notify(
+	message: string,
+	action?: string,
+	run?: () => void,
+	countdownSeconds?: number,
+) {
 	clearTimeout(timer);
+	clearInterval(countdownTimer);
 	toast.hidden = false;
-	toast.replaceChildren(el("span", "", message));
+	const label = el("span", "", countdownSeconds ? `${message} (${countdownSeconds}s)` : message);
+	toast.replaceChildren(label);
 	undo = undefined;
 	const close = () => {
+		clearTimeout(timer);
+		clearInterval(countdownTimer);
 		toast.hidden = true;
 		undo = undefined;
 	};
@@ -97,7 +107,22 @@ export function notify(message: string, action?: string, run?: () => void) {
 		toast.append(button(action, go));
 	}
 	toast.append(button("Dismiss", close, "tiny", "close"));
-	timer = window.setTimeout(close, run ? 10000 : 5500);
+	if (countdownSeconds && countdownSeconds > 0) {
+		let left = countdownSeconds;
+		countdownTimer = window.setInterval(() => {
+			left--;
+			if (left <= 0) {
+				clearInterval(countdownTimer);
+				label.textContent = message;
+			} else {
+				label.textContent = `${message} (${left}s)`;
+			}
+		}, 1000);
+	}
+	timer = window.setTimeout(
+		close,
+		countdownSeconds ? countdownSeconds * 1000 + 200 : run ? 10000 : 5500,
+	);
 }
 export function undoAction() {
 	undo?.();
@@ -153,7 +178,14 @@ export function menu(
 		const q = input.value.trim();
 		const matches =
 			search && q
-				? [{ name: `Search for “${q}”`, run: () => search(q), image: "search" as const, key: "↵" }]
+				? [
+						{
+							name: `Search for “${q}”`,
+							run: () => search(q),
+							image: "search" as const,
+							key: "↵",
+						},
+					]
 				: actions.filter((a) => a.name.toLowerCase().includes(q.toLowerCase()));
 		for (const a of matches) {
 			const row = tool({

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Authorization code + PKCE. Persist only the public client ID across OAuth sessions.
-// Keep the verifier and token in memory, including when renewing over an open draft.
+// Authorization code + PKCE. Persist the public client ID across OAuth sessions and keep the
+// bearer session in sessionStorage (tab-scoped) so reloads and mobile Safari backgrounding keep
+// you signed in until expiry or explicit Lock / Sign out.
 import { connect, type WebClient } from "./transport.js";
 
 import { required } from "./ui.js";
@@ -11,16 +12,37 @@ const status = required("status");
 const signin = required<HTMLButtonElement>("signin");
 const registration = "courier.webmail.client";
 const pending = "courier.webmail.pkce";
+const sessionStore = "courier.webmail.session";
 let token = "";
 let principal = "";
 let expires = 0;
 let expireTimer: number | undefined;
 
+function saveSession() {
+	try {
+		if (token && expires > Date.now()) {
+			sessionStorage.setItem(sessionStore, JSON.stringify({ token, principal, expires }));
+		} else {
+			sessionStorage.removeItem(sessionStore);
+		}
+	} catch {
+		// Browsers can restrict sessionStorage; keep in memory.
+	}
+}
+
 function lock(reason: string) {
 	token = "";
+	expires = 0;
 	clearTimeout(expireTimer);
+	try {
+		sessionStorage.removeItem(sessionStore);
+	} catch {}
 	status.textContent = reason;
 	if (!login.open) login.showModal();
+}
+
+export function lockSession() {
+	lock("Tab locked. Sign in to continue.");
 }
 
 async function request(path: string, init: RequestInit = {}, sent = token) {
@@ -95,7 +117,10 @@ async function authorize() {
 		code_challenge_method: "S256",
 		code_challenge: challenge,
 	});
-	return { url: `/authorize?${query}`, attempt: { state, verifier, clientId: id } };
+	return {
+		url: `/authorize?${query}`,
+		attempt: { state, verifier, clientId: id },
+	};
 }
 
 async function exchange(attempt: Attempt, q: URLSearchParams) {
@@ -112,7 +137,10 @@ async function exchange(attempt: Attempt, q: URLSearchParams) {
 			redirect_uri: redirect,
 		}),
 	});
-	const result = (await response.json()) as { access_token: string; expires_in: number };
+	const result = (await response.json()) as {
+		access_token: string;
+		expires_in: number;
+	};
 	if (!result.access_token || !(result.expires_in > 0))
 		throw new Error("The server did not issue a session.");
 	// Validate the principal before any old autosave can use the new grant.
@@ -126,6 +154,7 @@ async function exchange(attempt: Attempt, q: URLSearchParams) {
 	token = candidate;
 	candidate = "";
 	expires = Date.now() + result.expires_in * 1000;
+	saveSession();
 	clearTimeout(expireTimer);
 	expireTimer = window.setTimeout(checkExpiry, result.expires_in * 1000 + 50);
 	return next;
@@ -172,8 +201,6 @@ export function start(ready: (client: WebClient) => Promise<void>) {
 	}
 	document.addEventListener("visibilitychange", checkExpiry);
 	window.addEventListener("pageshow", checkExpiry);
-	// An old tab restored from browser history must not revive an authenticated view.
-	window.addEventListener("pagehide", () => lock("Sign in to continue."));
 	if (location.search === "?signed-out=local") {
 		status.textContent =
 			"Signed out in this tab. Could not confirm revocation. Check Devices in Admin.";
@@ -181,6 +208,46 @@ export function start(ready: (client: WebClient) => Promise<void>) {
 	}
 	login.oncancel = (e) => e.preventDefault();
 	login.showModal();
+
+	async function restoreSaved() {
+		let stored: {
+			token?: string;
+			principal?: string;
+			expires?: number;
+		} | null = null;
+		try {
+			const raw = sessionStorage.getItem(sessionStore);
+			if (raw) stored = JSON.parse(raw);
+		} catch {}
+		if (!stored?.token || !(stored.expires && stored.expires > Date.now() + 5000)) {
+			try {
+				sessionStorage.removeItem(sessionStore);
+			} catch {}
+			return;
+		}
+		signin.disabled = true;
+		status.textContent = "Resuming session…";
+		const candidate = stored.token;
+		try {
+			const next = await connect(
+				(path, init) => request(path, init, candidate),
+				save,
+				stored.principal || undefined,
+			);
+			principal = next.primary;
+			token = candidate;
+			expires = stored.expires;
+			saveSession();
+			clearTimeout(expireTimer);
+			expireTimer = window.setTimeout(checkExpiry, Math.max(50, expires - Date.now() + 50));
+			await ready(next);
+			login.close();
+		} catch {
+			lock("Sign in to read your mail in this tab.");
+		} finally {
+			signin.disabled = false;
+		}
+	}
 
 	async function signIn(resume?: Attempt) {
 		const renewal = expires !== 0;
@@ -216,6 +283,7 @@ export function start(ready: (client: WebClient) => Promise<void>) {
 	const saved = sessionStorage.getItem(pending);
 	sessionStorage.removeItem(pending);
 	if (callback && saved) void signIn(JSON.parse(saved));
+	else if (!callback) void restoreSaved();
 }
 
 export async function signOut() {

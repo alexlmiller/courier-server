@@ -65,6 +65,7 @@ export const JOURNALED = new Set([
 	"triage_signal",
 	"triage_split_model",
 	"upload",
+	"vacation_sent",
 	"x_audit",
 	"x_audit_object",
 	"x_object",
@@ -236,7 +237,12 @@ export async function shipJournal(
 		let pending = "";
 		for (let full = false; !full; ) {
 			const rows = sql
-				.exec<{ id: number; stmt: string; args: string; tx_end: number | null }>(
+				.exec<{
+					id: number;
+					stmt: string;
+					args: string;
+					tx_end: number | null;
+				}>(
 					"SELECT id, stmt, args, tx_end FROM journal WHERE id > ? ORDER BY id LIMIT ?",
 					cursor,
 					BATCH_ROWS,
@@ -265,7 +271,10 @@ export async function shipJournal(
 			throw new Error(`journal gap: expected ${shipped + 1}, found ${from}`);
 		const key = journalKey(epoch, from, to);
 		await bucket.put(key, bytes, {
-			customMetadata: { sha256: await sha256Hex(bytes), ...(await sign(hmacKey, key, bytes)) },
+			customMetadata: {
+				sha256: await sha256Hex(bytes),
+				...(await sign(hmacKey, key, bytes)),
+			},
 		});
 		// Together, or a crash between them would leave a gap the next batch can't explain.
 		storage.transactionSync(() => {
@@ -298,7 +307,13 @@ export async function listJournal(
 		});
 		for (const o of page.objects) {
 			const m = /\/(\d{12})-(\d{12})\.jsonl$/.exec(o.key);
-			if (m) out.push({ key: o.key, from: Number(m[1]), to: Number(m[2]), uploaded: o.uploaded });
+			if (m)
+				out.push({
+					key: o.key,
+					from: Number(m[1]),
+					to: Number(m[2]),
+					uploaded: o.uploaded,
+				});
 		}
 		cursor = page.truncated ? page.cursor : undefined;
 	} while (cursor);
