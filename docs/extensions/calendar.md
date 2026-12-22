@@ -26,6 +26,7 @@ Session `capabilities`: `{}`. Account `accountCapabilities`:
 | Property | Type | Server-set | Immutable | Notes |
 | --- | --- | --- | --- | --- |
 | `id` | `Id` | yes | yes | |
+| `creationId` | `Id\|null` | no | yes | Optional lowercase `new-<UUID>` unique among active feeds in this account. A duplicate returns `alreadyExists`. Recover the server ID with `CalendarFeed/get` before applying queued edits or removal. |
 | `url` | `String` | no | no | Required on create. `https` (a `webcal:` URL is stored as `https:`), at most 2,000 characters. Write-only: `/get` returns `null` |
 | `urlHost` | `String` | yes | | Host of `url`, for display |
 | `name` | `String` | no | yes | Required, not blank. The collection's first display name. Later changes go through `PROPPATCH` |

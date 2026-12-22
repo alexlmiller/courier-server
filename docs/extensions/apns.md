@@ -97,7 +97,9 @@ rule that matches decides (`src/push/policy.ts`):
 3. **Quiet override**. The [setting](settings.md) `alerts.senderOverrides` maps an address
    or `@domain` to `"alert"` or `"quiet"`. The address wins over the domain. `"quiet"`
    silences the remaining alerts.
-4. **Alert override:** `"alert"` in the same Setting. Kind `override`.
+4. **Alert override:** `"alert"` in the same Setting. Kind `override`. Add an exact address to the
+   mailbox Setting `alerts.timeSensitiveSenders` (array of strings, case-insensitive) to
+   make its override Time Sensitive. Listing an address alone never enables alerts.
 5. **Contact:** a send to the sender (any case) was accepted
    ([outbound](outbound.md#emailsubmission-properties)), and the message isn't bulk
    (`List-Id`, `List-Unsubscribe`, `Precedence: bulk|list|junk`, or `Auto-Submitted` other than
@@ -191,9 +193,9 @@ Text by kind (title / subtitle / body):
   (a long `uid`), it keeps only `accountId` and `kind`, drops `category`, and says `courier` /
   `Something new. Open courier to see it.` `mutable-content` always stays, so the app's extension
   still checks the account.
-- **Sound and urgency:** `code` and `link` are `time-sensitive` with `mail.caf`; `invite` is
+- **Sound and urgency:** `code`, `link` and selected sender overrides are `time-sensitive` with `mail.caf`; `invite` is
   `active` with `calendar.caf`; other mail is `active` with `mail.caf`. Kind `other`, and any
-  alert but `code`, `link` or `invite` after 3 or more `active` mail alerts were delivered to a
+  non-Time-Sensitive mail alert except `invite` after 3 or more `active` mail alerts were delivered to a
   device in the last 60 s (counted in the Durable Object's memory, so an eviction resets it),
   is `passive` with no `sound`. Every alert keeps its own notification: the collapse id is the
   `emailId`.

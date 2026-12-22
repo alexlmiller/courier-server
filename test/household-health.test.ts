@@ -6,6 +6,8 @@ import { healthReport, healthRoutes } from "../src/household/health";
 import { type Action, directory } from "../src/household/model";
 import { mailbox } from "../src/household/runtime";
 import worker from "../src/index";
+import { PIXEL, pixelUrl, trackingHost, trackingKey } from "../src/tracking";
+import { accessHeaders } from "./helpers";
 
 async function fixture() {
 	await reset();
@@ -245,5 +247,167 @@ describe("operator health", () => {
 		expect(report).toMatchObject({ active: 2, unavailable: 2 });
 		expect(report?.actions[0]).toMatch(/could not be checked/);
 		expect(JSON.stringify(report)).not.toContain("@");
+	});
+});
+
+describe("monitoring endpoint", () => {
+	it("returns 404 when unconfigured, rejects bad auth/methods, and serves numeric multi-mailbox metrics", async () => {
+		await fixture();
+		const ctx = {
+			waitUntil() {},
+			passThroughOnException() {},
+		} as unknown as ExecutionContext;
+		const req = (method = "GET", headers: Record<string, string> = {}) =>
+			new Request("https://mail.test/monitoring/health", {
+				method,
+				headers,
+			}) as unknown as Request<unknown, IncomingRequestCfProperties>;
+
+		// Disabled by default (ACCESS_MONITOR_AUD unset)
+		expect((await worker.fetch(req(), env, ctx)).status).toBe(404);
+
+		const monEnv = { ...env, ACCESS_MONITOR_AUD: "monitor-aud" };
+		expect((await worker.fetch(req("POST"), monEnv, ctx)).status).toBe(405);
+		expect((await worker.fetch(req("GET"), monEnv, ctx)).status).toBe(403);
+
+		// Wrong Access audience is rejected
+		const wrongAud = await accessHeaders({ aud: ["test-aud"], email: "", common_name: "probe-id" });
+		expect((await worker.fetch(req("GET", wrongAud), monEnv, ctx)).status).toBe(403);
+
+		// Valid monitoring Access service token succeeds
+		const good = await accessHeaders({
+			aud: ["monitor-aud"],
+			email: "",
+			common_name: "probe-id",
+		});
+		const res = await worker.fetch(req("GET", good), monEnv, ctx);
+		expect(res.status).toBe(200);
+		expect(res.headers.get("cache-control")).toBe("no-store");
+		const text = await res.text();
+		const body = JSON.parse(text) as {
+			schema: number;
+			active: number;
+			unavailable: number;
+			mailboxes: Record<
+				string,
+				{
+					object: string;
+					live: Record<string, unknown>;
+					replica: Record<string, unknown>;
+					health: Record<string, number>;
+					forwardProblems: number;
+					sentCopyProblems: number;
+				}
+			>;
+		};
+		expect(body.schema).toBe(1);
+		expect(body.active).toBe(2);
+		expect(body.unavailable).toBe(0);
+		expect(Object.keys(body.mailboxes).sort()).toEqual(["lee", "sam"]);
+		expect(body.mailboxes.sam?.object).toBe("sam");
+		expect(body.mailboxes.sam?.forwardProblems).toBe(0);
+		expect(body.mailboxes.sam?.sentCopyProblems).toBe(0);
+		expect(body.mailboxes.sam?.health.databaseBytes).toBeGreaterThan(0);
+		// No mail PII or installation secrets leak
+		for (const secret of ["@", "subject-sam", String(env.INSTALL_KEY), String(env.BACKUP_HMAC_KEY)])
+			expect(text).not.toContain(secret);
+	});
+});
+
+describe("household open tracking", () => {
+	it("routes per-mailbox tracking URLs with isolated keys and preserves legacy owner URLs", async () => {
+		await fixture();
+		const trackEnv = { ...env, TRACKING_HMAC_KEY: "household-track-root" };
+		const samKey = await trackingKey(trackEnv, "sam");
+		const leeKey = await trackingKey(trackEnv, "lee");
+		expect(samKey).toBeTruthy();
+		expect(leeKey).toBeTruthy();
+		expect(samKey).not.toBe(leeKey);
+		expect(samKey).not.toBe("household-track-root");
+
+		const host = trackingHost(trackEnv);
+		const samToken = "s".repeat(22);
+		const leeToken = "l".repeat(22);
+		const legacyToken = "g".repeat(22);
+
+		// Seed tracked outbox rows in sam and lee
+		const past = Date.now() - 3_600_000;
+		for (const [acct, rows] of [
+			[
+				"sam",
+				[
+					["sub-sam", samToken],
+					["sub-legacy", legacyToken],
+				],
+			],
+			["lee", [["sub-lee", leeToken]]],
+		] as const) {
+			const scoped = await mailbox(trackEnv, acct);
+			await accountStub(scoped).backupStatus(false);
+			const rawStub = env.ACCOUNT.getByName(`${env.INSTANCE_ID}:${acct}:${acct}`);
+			await runInDurableObject(rawStub, (_i, state) => {
+				for (const [subId, tok] of rows) {
+					state.storage.sql.exec(
+						`INSERT INTO outbox (id, email_id, identity_id, blob_id, envelope, thread_id, send_at, state, created_at, released_at, track, tracking_token, tracking_state)
+						 VALUES (?, 'e1', 'i1', 'b1', '{"mailFrom":{"email":"a@b"},"rcptTo":[{"email":"c@d"}]}', 't1', ?, 'accepted', ?, ?, 1, ?, 'noSignal')`,
+						subId,
+						past,
+						past,
+						past,
+						tok,
+					);
+				}
+			});
+		}
+
+		const fetchPixel = async (url: string) => {
+			const tasks: Promise<unknown>[] = [];
+			const ctx = {
+				waitUntil(p: Promise<unknown>) {
+					tasks.push(p);
+				},
+				passThroughOnException() {},
+			} as unknown as ExecutionContext;
+			const res = await worker.fetch(
+				new Request(url, {
+					headers: { "user-agent": "Mozilla/5.0 Thunderbird" },
+				}) as unknown as Request<unknown, IncomingRequestCfProperties>,
+				trackEnv,
+				ctx,
+			);
+			await Promise.all(tasks);
+			return res;
+		};
+
+		// 1. Valid per-mailbox URL for lee records on lee (and not sam)
+		const leeUrl = await pixelUrl(host, leeKey, leeToken, Date.now(), "lee");
+		expect(leeUrl).toContain(`/o/lee/${leeToken}.`);
+		const r1 = await fetchPixel(leeUrl);
+		expect(r1.status).toBe(200);
+		expect(new Uint8Array(await r1.arrayBuffer())).toEqual(PIXEL);
+
+		// 2. Cross-mailbox forgery (lee's key signing a sam path) returns GIF without recording
+		const forged = await pixelUrl(host, leeKey, samToken, Date.now(), "sam");
+		expect((await fetchPixel(forged)).status).toBe(200);
+
+		// 3. Valid per-mailbox URL for sam records on sam
+		const samUrl = await pixelUrl(host, samKey, samToken, Date.now(), "sam");
+		expect((await fetchPixel(samUrl)).status).toBe(200);
+
+		// 4. Legacy 3-part URL signed with raw TRACKING_HMAC_KEY routes to installation owner (sam)
+		const legacyUrl = await pixelUrl(host, "household-track-root", legacyToken);
+		expect((await fetchPixel(legacyUrl)).status).toBe(200);
+
+		const stateOf = async (acct: string, subId: string) =>
+			runInDurableObject(
+				env.ACCOUNT.getByName(`${env.INSTANCE_ID}:${acct}:${acct}`),
+				(_i, state) =>
+					state.storage.sql
+						.exec<{ s: string }>("SELECT tracking_state AS s FROM outbox WHERE id = ?", subId)
+						.one().s,
+			);
+		expect(await stateOf("lee", "sub-lee")).toBe("possibleOpen");
+		expect(await stateOf("sam", "sub-sam")).toBe("possibleOpen");
+		expect(await stateOf("sam", "sub-legacy")).toBe("possibleOpen");
 	});
 });

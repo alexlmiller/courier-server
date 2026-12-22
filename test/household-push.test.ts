@@ -188,17 +188,26 @@ describe("Shared mailbox alerts", () => {
 	});
 });
 
-it("does not offer tracking or unbound contextual sorting in a household", async () => {
+it("derives per-mailbox tracking keys and leaves unbound contextual sorting off in a household", async () => {
 	await reset();
-	const scoped = await mailbox(
-		{ ...env, TRACKING_HMAC_KEY: "unused", SEMANTIC_AI_ENABLED: "true" },
+	const off = await mailbox({ ...env, TRACKING_HMAC_KEY: "", SEMANTIC_AI_ENABLED: "true" }, "sam");
+	const offAdvertised = session(off, off.PUBLIC_ORIGIN);
+	expect(off.TRACKING_HMAC_KEY).toBe("");
+	expect(offAdvertised.capabilities).not.toHaveProperty([CAP_TRACKING]);
+	expect(offAdvertised.primaryAccounts).not.toHaveProperty([CAP_TRACKING]);
+	expect(offAdvertised.accounts.sam!.accountCapabilities).not.toHaveProperty([CAP_TRACKING]);
+	expect(offAdvertised.accounts.sam!.accountCapabilities[CAP_TRIAGE].contextualImport).toBe(false);
+
+	const on = await mailbox(
+		{ ...env, TRACKING_HMAC_KEY: "shared-secret", SEMANTIC_AI_ENABLED: "true" },
 		"sam",
 	);
-	const advertised = session(scoped, scoped.PUBLIC_ORIGIN);
-	expect(scoped.TRACKING_HMAC_KEY).toBeFalsy();
-	expect(advertised.capabilities).not.toHaveProperty([CAP_TRACKING]);
-	expect(advertised.primaryAccounts).not.toHaveProperty([CAP_TRACKING]);
-	const caps = advertised.accounts.sam!.accountCapabilities;
-	expect(caps).not.toHaveProperty([CAP_TRACKING]);
-	expect(caps[CAP_TRIAGE].contextualImport).toBe(false);
+	const onAdvertised = session(on, on.PUBLIC_ORIGIN);
+	expect(on.TRACKING_HMAC_KEY).toBeTruthy();
+	expect(on.TRACKING_HMAC_KEY).not.toBe("shared-secret");
+	expect(onAdvertised.capabilities).toHaveProperty([CAP_TRACKING]);
+	expect(onAdvertised.primaryAccounts).toMatchObject({ [CAP_TRACKING]: "sam" });
+	expect(onAdvertised.accounts.sam!.accountCapabilities[CAP_TRACKING]).toEqual({
+		retentionDays: 180,
+	});
 });

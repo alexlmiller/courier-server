@@ -3,6 +3,7 @@
 // message, served on `t.<PRIMARY_DOMAIN>`. The edge checks the tag before anything reaches the
 // AccountDO, and always answers with the same GIF.
 import type { Store } from "./account/store";
+import { household, keyFor } from "./household/model";
 import { type MailContext, utcDateMs } from "./jmap/mail";
 import { methodsFor, type TypeDef, writeObject } from "./jmap/objects";
 import { type Args, MethodError, pagedQuery, sortArgs } from "./jmap/protocol";
@@ -59,18 +60,33 @@ export async function tokenTag(key: string, token: string): Promise<string> {
 	return b64url(mac.slice(0, 16));
 }
 
+/** Per-mailbox tracking key in household mode, or empty string when disabled. */
+export async function trackingKey(base: Env, accountId: string): Promise<string> {
+	const raw = base.TRACKING_HMAC_KEY?.trim() ?? "";
+	if (!raw) return "";
+	if (!household(base)) return raw;
+	if (!base.INSTALL_KEY) return "";
+	return (await keyFor(base.INSTALL_KEY, `${base.INSTANCE_ID}:${accountId}:tracking:${raw}`)) ?? "";
+}
+
 /**
- * The image URL: `/o/<token>.<expiry>.<tag>.gif`, where expiry is the last recording day (days
- * since the epoch, base 36) and the tag signs `<token>.<expiry>`. The edge drops an expired URL
- * without waking the AccountDO.
+ * The image URL: `/o/<token>.<expiry>.<tag>.gif` (single-account) or
+ * `/o/<accountId>/<token>.<expiry>.<tag>.gif` (household), where expiry is the last recording day
+ * (days since the epoch, base 36) and the tag signs `<token>.<expiry>` (or
+ * `<accountId>.<token>.<expiry>`). The edge drops an expired URL without waking the AccountDO.
  */
 export async function pixelUrl(
 	host: string,
 	key: string,
 	token: string,
 	now = Date.now(),
+	accountId?: string,
 ): Promise<string> {
 	const exp = Math.floor((now + TRACKING_RETENTION_MS) / 86_400_000).toString(36);
+	if (accountId) {
+		const tag = await tokenTag(key, `${accountId}.${token}.${exp}`);
+		return `https://${host}/o/${accountId}/${token}.${exp}.${tag}.gif`;
+	}
 	return `https://${host}/o/${token}.${exp}.${await tokenTag(key, `${token}.${exp}`)}.gif`;
 }
 
@@ -153,31 +169,53 @@ function gif(head = false): Response {
 const COOLDOWN_S = 60;
 
 /**
- * Serves the tracking host. Only `/o/<token>.<tag>.gif` exists; a valid tag records an event in
- * the background. Every image request gets the same answer.
+ * Serves the tracking host. Only `/o/<token>.<expiry>.<tag>.gif` (single-account / legacy owner)
+ * and `/o/<accountId>/<token>.<expiry>.<tag>.gif` (household) exist; a valid tag records an event
+ * in the background. Every image request gets the same answer.
  */
 export async function trackingFetch(
 	req: Request,
 	env: Env,
 	ctx: ExecutionContext,
-	record: (token: string, userAgent: string, asn: number | null) => Promise<unknown>,
+	record: (
+		token: string,
+		userAgent: string,
+		asn: number | null,
+		accountId?: string,
+	) => Promise<unknown>,
 ): Promise<Response> {
 	const url = new URL(req.url);
-	const m = /^\/o\/([A-Za-z0-9_-]{22})\.([0-9a-z]{1,6})\.([A-Za-z0-9_-]{22})\.gif$/.exec(
-		url.pathname,
-	);
+	const m =
+		/^\/o\/(?:([a-z0-9][a-z0-9-]{0,39})\/)?([A-Za-z0-9_-]{22})\.([0-9a-z]{1,6})\.([A-Za-z0-9_-]{22})\.gif$/.exec(
+			url.pathname,
+		);
 	if (!m) return new Response("Not found", { status: 404 });
 	if (req.method !== "GET" && req.method !== "HEAD")
 		return new Response(null, { status: 405, headers: { allow: "GET, HEAD" } });
 	// A HEAD fetches no image, so it is no open.
 	if (req.method === "HEAD") return gif(true);
-	const key = env.TRACKING_HMAC_KEY;
-	const [, token, exp, tag] = m as unknown as [string, string, string, string];
+	const [, accountId, token, exp, tag] = m as unknown as [
+		string,
+		string | undefined,
+		string,
+		string,
+		string,
+	];
 	const live = parseInt(exp, 36) * 86_400_000 + 86_400_000 > Date.now();
-	if (key && live && same(await tokenTag(key, `${token}.${exp}`), tag)) {
+	const key = accountId
+		? household(env)
+			? await trackingKey(env, accountId)
+			: ""
+		: (env.TRACKING_HMAC_KEY?.trim() ?? "");
+	const signed = accountId ? `${accountId}.${token}.${exp}` : `${token}.${exp}`;
+	if (key && live && same(await tokenTag(key, signed), tag)) {
 		// One event per token per colo per minute reaches the single-writer object.
 		const cache = typeof caches === "undefined" ? null : caches.default;
-		const seen = new Request(`https://${url.host}/cooldown/${token}`);
+		const seen = new Request(
+			accountId
+				? `https://${url.host}/cooldown/${accountId}/${token}`
+				: `https://${url.host}/cooldown/${token}`,
+		);
 		if (!(await cache?.match(seen))) {
 			const cf = (req as Request & { cf?: { asn?: number } }).cf;
 			// The cooldown entry is written before recording, so requests that arrive meanwhile
@@ -188,7 +226,7 @@ export async function trackingFetch(
 						seen,
 						new Response("", { headers: { "cache-control": `max-age=${COOLDOWN_S}` } }),
 					);
-					await record(token, req.headers.get("user-agent") ?? "", cf?.asn ?? null);
+					await record(token, req.headers.get("user-agent") ?? "", cf?.asn ?? null, accountId);
 				})().catch((e) => console.error("tracking: record failed", (e as Error)?.name)),
 			);
 		}

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { Hono } from "hono";
 import { html } from "hono/html";
+import { AccessUnavailable, accessIdentity } from "../access";
 import type { Store } from "../account/store";
-import { accountStub } from "../account/stub";
+import { accountStub, namedStub, objectName } from "../account/stub";
 import { portal } from "../admin/shell";
 import { directory, household } from "./model";
 import { mailbox } from "./runtime";
@@ -174,6 +175,68 @@ export async function healthReport(env: Env, repairs?: Repair[]) {
 		totals,
 		actions,
 	};
+}
+
+/**
+ * Read-only machine monitoring endpoint (`GET /monitoring/health`), gated by a dedicated
+ * Cloudflare Access application (`ACCESS_MONITOR_AUD`). Returns numeric backup/replica/health
+ * counters per active mailbox with no mail content, addresses, or secrets.
+ */
+export async function monitoringResponse(req: Request, env: Env): Promise<Response> {
+	const aud = String(env.ACCESS_MONITOR_AUD ?? "").trim();
+	if (!aud) return new Response("Not found", { status: 404 });
+	if (req.method !== "GET") return new Response(null, { status: 405, headers: { allow: "GET" } });
+	let identity: Awaited<ReturnType<typeof accessIdentity>>;
+	try {
+		identity = await accessIdentity(req, env, [aud]);
+	} catch (e) {
+		if (e instanceof AccessUnavailable)
+			return new Response("Access verification unavailable", { status: 503 });
+		throw e;
+	}
+	if (!identity) return new Response("Forbidden", { status: 403 });
+	const ids = household(env) ? await directory(env).active() : [env.ACCOUNT_ID];
+	const mailboxes: Record<string, unknown> = {};
+	let unavailable = 0;
+	for (const accountId of ids) {
+		try {
+			const scoped = household(env) ? await mailbox(env, accountId) : env;
+			const obj = objectName(scoped);
+			const [live, replica, counts] = await Promise.all([
+				accountStub(scoped).backupStatus(false),
+				namedStub(scoped, `replica:${obj}`).backupStatus(false),
+				accountStub(scoped).monitoringCounts(),
+			]);
+			mailboxes[accountId] = {
+				object: obj,
+				live,
+				replica,
+				health: counts.health,
+				forwardProblems: counts.forwardProblems,
+				sentCopyProblems: counts.sentCopyProblems,
+			};
+		} catch {
+			unavailable++;
+			mailboxes[accountId] = { unavailable: true };
+		}
+	}
+	return new Response(
+		JSON.stringify({
+			schema: 1,
+			checkedAt: new Date().toISOString(),
+			active: ids.length,
+			unavailable,
+			mailboxes,
+		}),
+		{
+			status: 200,
+			headers: {
+				"content-type": "application/json; charset=utf-8",
+				"cache-control": "no-store",
+				"x-content-type-options": "nosniff",
+			},
+		},
+	);
 }
 
 const root = "/admin/health/";

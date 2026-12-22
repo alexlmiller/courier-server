@@ -6,6 +6,7 @@ import { namedStub } from "../src/account/stub";
 import { writeObject } from "../src/jmap/objects";
 import { parseEmail } from "../src/mailcore";
 import {
+	alertPayload,
 	fitPayload,
 	inviteInfo,
 	placeText,
@@ -303,6 +304,55 @@ describe("alert levels", () => {
 });
 
 describe("alert text and sound", () => {
+	it("keeps selected authenticated overrides time-sensitive during bursts without sign-in actions", async () => {
+		await runInDurableObject(namedStub(env, "alerts-urgent"), (_inst, state) => {
+			const store = new Store(state.storage, "alex");
+			const sender = "login@example.com";
+			const parsed = parseEmail(mime([AUTH, "Subject: Seat alert"], "A window seat opened."));
+			store.run(
+				`INSERT INTO email (id, blob_id, thread_id, received_at, size, subject, from_addr, preview, parsed)
+				VALUES ('seat', 'b', 'flight', 0, 1, 'Seat alert', ?, '', ?)`,
+				sender,
+				JSON.stringify(parsed),
+			);
+			writeObject(
+				store,
+				"Setting",
+				{ id: "o", key: "alerts.senderOverrides", value: { [sender]: "alert" } },
+				"c",
+			);
+			expect(runTriage(store, parsed, ["alex@household.test"], [])).toMatchObject({
+				importance: "high",
+			});
+			expect(alertReason(store, parsed)).toBe("override");
+			const aps = () => alertPayload(store, "seat", "override", 5)?.payload.aps;
+			expect(aps()).toMatchObject({ "interruption-level": "passive" });
+			writeObject(
+				store,
+				"Setting",
+				{ id: "u", key: "alerts.timeSensitiveSenders", value: ["news@example.com"] },
+				"c",
+			);
+			expect(aps()).toMatchObject({ "interruption-level": "passive" });
+			writeObject(
+				store,
+				"Setting",
+				{ id: "u", key: "alerts.timeSensitiveSenders", value: [sender.toUpperCase()] },
+				"u",
+			);
+			expect(aps()).toMatchObject({
+				"interruption-level": "time-sensitive",
+				category: "MAIL",
+				sound: "mail.caf",
+				"thread-id": "flight",
+			});
+			expect(alertPayload(store, "seat", "other")?.payload.aps).toMatchObject({
+				"interruption-level": "passive",
+			});
+			expect(alertReason(store, parseEmail(mime(["Subject: Seat alert"], "Forged")))).toBeNull();
+		});
+	});
+
 	it("adds why it alerted, and quiets kind other and bursts without collapsing them", async () => {
 		const pair = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, [
 			"sign",

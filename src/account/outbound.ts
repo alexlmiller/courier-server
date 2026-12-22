@@ -255,7 +255,7 @@ export interface SendDeps {
 	/** SEND_ENABLED, read when the job runs: turning it off also stops sends already queued. */
 	sendEnabled: boolean;
 	/** Open tracking (src/tracking.ts), when TRACKING_HMAC_KEY is set. */
-	tracking?: { key: string; host: string };
+	tracking?: { key: string; host: string; accountId?: string };
 	smtp?: SmtpDeps;
 	/**
 	 * The current send-as addresses (config.ts sendAs). From and the envelope sender are checked
@@ -418,7 +418,13 @@ export async function runSend(
 		)
 			trackedHtml = injectPixel(
 				partBodyValue(raw, snapshot, htmlId).value,
-				await pixelUrl(deps.tracking.host, deps.tracking.key, row.tracking_token),
+				await pixelUrl(
+					deps.tracking.host,
+					deps.tracking.key,
+					row.tracking_token,
+					Date.now(),
+					deps.tracking.accountId,
+				),
 			);
 		const secretName =
 			deps.smtp && Object.hasOwn(deps.smtp.routes, from) ? deps.smtp.routes[from] : undefined;

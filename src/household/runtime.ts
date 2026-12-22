@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { trackingKey } from "../tracking";
 import { directory, household, keyFor, type Runtime, type Session } from "./model";
 
 // All storage paths, including checkpoint listings, use logical account IDs.
@@ -40,19 +41,20 @@ export function bucketFor(bucket: R2Bucket, id: string): R2Bucket {
 export async function scope(base: Env, r: Runtime): Promise<Env> {
 	const material = base.INSTALL_KEY!;
 	const label = base.INSTANCE_ID + ":" + r.id + ":";
-	const [smtp, google, feed, backup] = await Promise.all(
-		["smtp", "google", "feed", "backup:" + base.BACKUP_HMAC_KEY].map((k) =>
-			keyFor(material, label + k),
-		),
-	);
+	const [smtp, google, feed, backup, tracking] = await Promise.all([
+		keyFor(material, `${label}smtp`),
+		keyFor(material, `${label}google`),
+		keyFor(material, `${label}feed`),
+		keyFor(material, `${label}backup:${base.BACKUP_HMAC_KEY}`),
+		trackingKey(base, r.id),
+	]);
 	const env = Object.assign({}, base, r.secrets, {
 		ACCOUNT_ID: r.id,
 		ACCOUNT_OBJECT: r.object,
 		ALLOWED_SENDERS: r.senders.join(","),
 		BLOBS: bucketFor(base.BLOBS, r.id),
 		JMAP_TOKEN: "",
-		// The public household worker has no mailbox-aware tracking endpoint.
-		TRACKING_HMAC_KEY: "",
+		TRACKING_HMAC_KEY: tracking,
 		ALLOWED_ACCOUNT: r.id,
 		MAIL_SMTP_KEY: smtp!,
 		// A legacy single-user refresh token must never be inherited by another mailbox.

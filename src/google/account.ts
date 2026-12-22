@@ -124,6 +124,7 @@ export async function googleAction(store: Store, env: GoogleEnv, action: GoogleA
 		)
 			throw new Error("connection-changed");
 		if (purpose === "calendar" || purpose === "calendar-write") {
+			const email = action.email.trim().toLowerCase();
 			const sealed = await sealUrl(env.GOOGLE_TOKEN_KEY, action.token);
 			return store.tx(() => {
 				const old = store.one<{ id: string }>(
@@ -132,11 +133,11 @@ export async function googleAction(store: Store, env: GoogleEnv, action: GoogleA
 				);
 				const named = store.one<{ id: string; google_sub: string | null }>(
 					"SELECT id,google_sub FROM cal_account WHERE email=?",
-					action.email,
+					email,
 				);
 				if (named && named.google_sub !== subject) throw new Error("unmatched-calendar-account");
-				if (old) store.run("UPDATE cal_account SET email=? WHERE id=?", action.email, old.id);
-				const id = saveAccount(store, action.email, sealed, Date.now());
+				if (old) store.run("UPDATE cal_account SET email=? WHERE id=?", email, old.id);
+				const id = saveAccount(store, email, sealed, Date.now());
 				const write = purpose === "calendar-write";
 				store.run(
 					"UPDATE cal_account SET google_sub=?,google_can_write=? WHERE id=?",
