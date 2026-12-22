@@ -177,6 +177,33 @@ describe("Member Google connections", () => {
 			expect(db.one("SELECT 1 FROM journal WHERE args LIKE '%synthetic-refresh%'")).toBeUndefined();
 		}));
 
+	it("backfills google_sub when reconnecting a pre-migration calendar account without one", () =>
+		mailbox(async (db) => {
+			db.tx(() =>
+				db.run(
+					"INSERT INTO cal_account (id, email, created_at, last_ok_at, google_sub, google_can_write) VALUES ('ga_legacy', 'reader@example.test', 1, 1, NULL, 0)",
+				),
+			);
+			await attach(db, "calendar-write");
+			const row = db.one<{ id: string; google_sub: string | null; google_can_write: number }>(
+				"SELECT id, google_sub, google_can_write FROM cal_account WHERE email='reader@example.test'",
+			);
+			expect(row).toEqual({
+				id: "ga_legacy",
+				google_sub: "opaque-subject",
+				google_can_write: 1,
+			});
+			// Once pinned to opaque-subject, a different Google subject with the same email is still refused.
+			await expect(
+				googleAction(db, settings(), {
+					kind: "connect",
+					email: "reader@example.test",
+					token: "other-token",
+					grant: { subject: "sub-2", purpose: "calendar-write", clientId: "cid" },
+				}),
+			).rejects.toThrow("unmatched-calendar-account");
+		}));
+
 	it("imports Takeout labels, skips exact repeats and keeps same-ID ambiguities for review", () =>
 		mailbox(async (db) => {
 			expect(takeoutLabels('Inbox,"Family, friends","a ""quote"""')).toEqual([
