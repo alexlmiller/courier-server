@@ -12,7 +12,7 @@ export function html(scope: Scope, env: Env) {
 </div>`;
 	return `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${title} · Courier</title><link rel="stylesheet" href="/admin/shell.css">
+<title>${title} · Courier</title><link rel="icon" href="/webmail/icon.svg"><link rel="stylesheet" href="/admin/shell.css">
 <link rel="stylesheet" href="/admin/${scope}/styles.css"></head>
 <body>${portal(env, scope === "server" ? "server" : "permissions", inner)}<script src="/admin/${scope}/app.js"></script></body></html>`;
 }

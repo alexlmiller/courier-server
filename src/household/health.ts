@@ -247,7 +247,7 @@ healthRoutes.use("/admin/health/*", async (c, next) => {
 	c.header("X-Content-Type-Options", "nosniff");
 	c.header(
 		"Content-Security-Policy",
-		"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+		"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'",
 	);
 	await next();
 });
@@ -429,6 +429,6 @@ healthRoutes.on("GET", [root, `${root}support.json`], async (c) => {
 	<a class="btn" href="${root}support.json" download>Download support report</a></footer></div>`;
 	return c.html(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Server health · Courier</title><link rel="stylesheet" href="/admin/shell.css"><link rel="stylesheet" href="${root}style.css"></head>
+<title>Server health · Courier</title><link rel="icon" href="/webmail/icon.svg"><link rel="stylesheet" href="/admin/shell.css"><link rel="stylesheet" href="${root}style.css"></head>
 <body>${portal(c.env, "health", String(body))}</body></html>`);
 });
