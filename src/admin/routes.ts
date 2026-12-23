@@ -47,6 +47,7 @@ const SECURITY = {
 const page = (env: Env) => `<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>My account · Courier</title>
+<link rel="icon" href="/webmail/icon.svg">
 <link rel="stylesheet" href="/admin/shell.css">
 <link rel="stylesheet" href="/admin/app.css">
 <body>${portal(env, "home", '<div id="app"></div>')}

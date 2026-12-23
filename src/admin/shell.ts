@@ -28,13 +28,20 @@ const paths = {
 };
 const icon = (key: keyof typeof paths) =>
 	`<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="${paths[key]}"/></svg>`;
-// A folded, fast-moving envelope.
-const mark = `<svg aria-hidden="true" viewBox="0 0 50 34" width="48" height="34">
-<path fill="#ffb158" d="M1 5h13l-1 4H1a2 2 0 0 1 0-4Zm4 9h9l-1 4H5a2 2 0 0 1 0-4Z"/>
-<path fill="#ef620b" d="M17 2h29.5a3 3 0 0 1 2.9 3.7l-5.5 22A5.5 5.5 0 0 1 38.5 32H7a3 3 0 0 1-2.9-3.7L5.4 23H11l4.2-17Z"/>
-<path fill="#ff8b24" d="M9 25 26 14l15 17a6 6 0 0 1-3 .9H7a3 3 0 0 1-2.9-3.6l.4-1.5Z"/>
-<path fill="#ff801b" d="M11.5 2h35a3 3 0 0 1 2.8 2L26.7 18.6a2.4 2.4 0 0 1-3.1-.4L10.1 5.5A2 2 0 0 1 11.5 2Z"/>
-<path fill="none" stroke="var(--surface)" stroke-width="2.6" d="m10.3 5.7 13 12.8a3 3 0 0 0 3.8.3L50 4"/>
+// Three-blade Mercury wing emblem on warm obsidian.
+const mark = `<svg aria-hidden="true" viewBox="0 0 64 64" width="34" height="34">
+<defs>
+<linearGradient id="cp-bg" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#37342f"/><stop offset="1" stop-color="#11120d"/></linearGradient>
+<linearGradient id="cp-rim" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#ffffff" stop-opacity=".26"/><stop offset="1" stop-color="#ffffff" stop-opacity=".06"/></linearGradient>
+<linearGradient id="cp-b1" x1="7.5" y1="7" x2="52.6" y2="39.5" gradientUnits="userSpaceOnUse"><stop stop-color="#f7f6f2"/><stop offset=".52" stop-color="#e6e5e1"/><stop offset="1" stop-color="#bebcba"/></linearGradient>
+<linearGradient id="cp-b2" x1="14.8" y1="23.8" x2="54.6" y2="48.8" gradientUnits="userSpaceOnUse"><stop stop-color="#d9d8d5"/><stop offset=".55" stop-color="#c2c1be"/><stop offset="1" stop-color="#a3a29e"/></linearGradient>
+<linearGradient id="cp-b3" x1="22.9" y1="38.9" x2="56.6" y2="57" gradientUnits="userSpaceOnUse"><stop stop-color="#ee9c70"/><stop offset=".48" stop-color="#d47b52"/><stop offset="1" stop-color="#b85f3a"/></linearGradient>
+</defs>
+<rect width="64" height="64" rx="14.5" fill="url(#cp-bg)"/>
+<rect x=".45" y=".45" width="63.1" height="63.1" rx="14.05" fill="none" stroke="url(#cp-rim)" stroke-width=".9"/>
+<path fill="url(#cp-b1)" d="M7.5 7 47.75 30.56c2 1.19 3.13 2.69 3.69 4.69L52.56 39.5 16.5 20.38C12.63 18.31 9.88 15.13 7.5 7Z"/>
+<path fill="url(#cp-b2)" d="M14.81 23.81 53 42.88l1.63 5.87L23 35c-3.37-1.5-6.06-4.87-8.19-11.19Z"/>
+<path fill="url(#cp-b3)" d="M22.88 38.94 55.13 51.88 56.56 57 31.5 48.75c-3.25-1.06-6.12-3.62-8.62-9.81Z"/>
 </svg>`;
 const escapeText = (s: string) =>
 	s
@@ -361,7 +368,7 @@ select,summary{cursor:pointer}
 .cp-rail{display:contents}
 .cp-header{position:sticky;top:0;grid-column:1/-1;display:flex;align-items:center;padding:0 28px 0 22px;gap:24px;background:var(--surface);border-bottom:1px solid var(--line);z-index:3}
 .cp-brand{display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:44px;letter-spacing:-.048em;font-size:25px;color:var(--ink);font-weight:720}
-.cp-brand svg{width:44px;flex:none}
+.cp-brand svg{width:34px;height:34px;flex:none}
 .cp-brand:hover,.cp-nav a:hover,.cp-switch a:hover{text-decoration:none}
 .cp-host{display:flex;align-items:center;gap:10px;min-width:0;border-left:1px solid var(--edge);padding-left:24px;font-size:15px;font-weight:500}
 .cp-host svg{color:var(--mut);flex-shrink:0;width:19px}
@@ -412,7 +419,7 @@ select,summary{cursor:pointer}
  .cp-header{padding:0 20px;gap:14px;height:var(--bar-height)}
  .cp-host{display:none}
  .cp-brand{gap:8px;font-size:22px;margin-right:auto}
- .cp-brand svg{width:38px}
+ .cp-brand svg{width:32px;height:32px}
  #cp-toggle{display:flex;width:44px;height:44px;padding:0;box-shadow:none;border:0;background:none}
  .cp-switch{gap:0}.cp-switch a{padding:0 12px}
  #cp-menu{position:absolute;inset:100% 0 auto;display:none;height:auto;max-height:calc(100dvh - var(--bar-height) - 10px);overscroll-behavior:contain;border-right:0}
@@ -430,7 +437,7 @@ select,summary{cursor:pointer}
 @media(max-width:540px){
  .cp-header{padding:0 10px 0 16px;gap:6px}
  .cp-brand{font-size:20px;gap:7px}
- .cp-brand svg{width:35px}
+ .cp-brand svg{width:30px;height:30px}
  .cp-switch a{padding:0 9px;font-size:14px}
  .panel{padding:16px}
  #cp-main{padding-inline:16px}

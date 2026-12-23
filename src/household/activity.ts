@@ -15,7 +15,7 @@ const headers = {
 	"referrer-policy": "no-referrer",
 	"x-content-type-options": "nosniff",
 	"content-security-policy":
-		"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+		"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'",
 };
 const submissions = new Map([
 	["queued", "Queued a send"],
@@ -151,7 +151,7 @@ function page(
 	</div>`;
 	return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Shared activity · Courier</title><link rel="stylesheet" href="/admin/shell.css"><link rel="stylesheet" href="/admin/activity/style.css">
+<title>Shared activity · Courier</title><link rel="icon" href="/webmail/icon.svg"><link rel="stylesheet" href="/admin/shell.css"><link rel="stylesheet" href="/admin/activity/style.css">
 <script defer src="/admin/activity/view.js"></script></head>
 <body>${portal(env, "activity", String(body))}</body></html>`;
 }

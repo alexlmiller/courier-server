@@ -27,7 +27,7 @@ googleRoutes.use("/admin/google/*", async (c, next) => {
 	c.header("referrer-policy", "no-referrer");
 	c.header(
 		"content-security-policy",
-		"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+		"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
 	);
 	await next();
 });
@@ -36,7 +36,7 @@ googleRoutes.get("/admin/google/", (c) =>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Google connections · My account · Courier</title>
-<link rel="stylesheet" href="/admin/shell.css"><link rel="stylesheet" href="/admin/google/app.css"></head>
+<link rel="icon" href="/webmail/icon.svg"><link rel="stylesheet" href="/admin/shell.css"><link rel="stylesheet" href="/admin/google/app.css"></head>
 <body>${portal(c.env, "google", CONTENT)}
 <script src="/admin/google/app.js"></script></body></html>`),
 );

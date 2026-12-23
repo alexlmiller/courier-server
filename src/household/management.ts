@@ -32,7 +32,7 @@ import { html, script, style } from "./ui";
 const secured = {
 	"cache-control": "no-store",
 	"content-security-policy":
-		"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+		"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
 	"referrer-policy": "no-referrer",
 	"x-content-type-options": "nosniff",
 };

@@ -1,6 +1,33 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
- <title>Courier</title><defs><linearGradient id="g" x2="0" y2="1"><stop stop-color="#343437"/><stop offset="1" stop-color="#070709"/></linearGradient></defs>
- <rect width="64" height="64" rx="15" fill="url(#g)"/>
- <path fill="#fff" d="M10 31 54 14 28 36Z"/>
- <path fill="#c3c6cd" d="M30 38 54 14 25 51Z"/>
+ <title>Courier</title>
+ <defs>
+  <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+   <stop stop-color="#37342f"/>
+   <stop offset="1" stop-color="#11120d"/>
+  </linearGradient>
+  <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+   <stop stop-color="#ffffff" stop-opacity=".26"/>
+   <stop offset="1" stop-color="#ffffff" stop-opacity=".06"/>
+  </linearGradient>
+  <linearGradient id="b1" x1="7.5" y1="7" x2="52.6" y2="39.5" gradientUnits="userSpaceOnUse">
+   <stop stop-color="#f7f6f2"/>
+   <stop offset=".52" stop-color="#e6e5e1"/>
+   <stop offset="1" stop-color="#bebcba"/>
+  </linearGradient>
+  <linearGradient id="b2" x1="14.8" y1="23.8" x2="54.6" y2="48.8" gradientUnits="userSpaceOnUse">
+   <stop stop-color="#d9d8d5"/>
+   <stop offset=".55" stop-color="#c2c1be"/>
+   <stop offset="1" stop-color="#a3a29e"/>
+  </linearGradient>
+  <linearGradient id="b3" x1="22.9" y1="38.9" x2="56.6" y2="57" gradientUnits="userSpaceOnUse">
+   <stop stop-color="#ee9c70"/>
+   <stop offset=".48" stop-color="#d47b52"/>
+   <stop offset="1" stop-color="#b85f3a"/>
+  </linearGradient>
+ </defs>
+ <rect width="64" height="64" rx="14.5" fill="url(#bg)"/>
+ <rect x=".45" y=".45" width="63.1" height="63.1" rx="14.05" fill="none" stroke="url(#rim)" stroke-width=".9"/>
+ <path fill="url(#b1)" d="M7.5 7 47.75 30.56c2 1.19 3.13 2.69 3.69 4.69L52.56 39.5 16.5 20.38C12.63 18.31 9.88 15.13 7.5 7Z"/>
+ <path fill="url(#b2)" d="M14.81 23.81 53 42.88l1.63 5.87L23 35c-3.37-1.5-6.06-4.87-8.19-11.19Z"/>
+ <path fill="url(#b3)" d="M22.88 38.94 55.13 51.88 56.56 57 31.5 48.75c-3.25-1.06-6.12-3.62-8.62-9.81Z"/>
 </svg>
