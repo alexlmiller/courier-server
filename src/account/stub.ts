@@ -9,7 +9,7 @@ export function accountStub(env: Env, accountId?: string) {
 }
 function householdStub(env: Env, id: string, name: string) {
 	if (!household(env)) throw new Error("Households disabled");
-	return env.ACCOUNT.getByName(env.INSTANCE_ID + ":" + id + ":" + name);
+	return env.ACCOUNT.getByName(`${env.INSTANCE_ID}:${id}:${name}`);
 }
 
 // A suspended writer only needs to close sessions and retire provider IDs.

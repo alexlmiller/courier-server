@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+
 import { env, reset } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { activityRoutes } from "../src/household/activity";
@@ -6,13 +7,14 @@ import { type Action, directory } from "../src/household/model";
 import { mailbox } from "../src/household/runtime";
 import { multiRequest } from "../src/household/shared";
 import { CAP_CORE, CAP_MAIL } from "../src/jmap/protocol";
+import { required } from "../src/util/required";
 
 describe("Shared activity", () => {
 	it("shows only shared boxes, escapes folder names, and stops serving pages and status when the member loses access", async () => {
 		await reset();
 		const base = env;
 		const dir = directory(base);
-		const owner = async () => (await dir.human("sam@example.org", "subject-sam"))!;
+		const owner = async () => required(await dir.human("sam@example.org", "subject-sam"));
 		async function apply(action: Action) {
 			const session = await owner();
 			const plan = await dir.plan(session, action, session.version);
@@ -37,7 +39,7 @@ describe("Shared activity", () => {
 			{ kind: "owner" },
 		);
 		expect(result.status).toBe(200);
-		const get = (path: string) => activityRoutes.request("/admin/activity/" + path, {}, scoped);
+		const get = (path: string) => activityRoutes.request(`/admin/activity/${path}`, {}, scoped);
 		expect(await (await get("")).text()).toContain("family@household.test");
 		expect((await get("box/sam")).status).toBe(404);
 		expect((await get("box/family?before=-1")).status).toBe(400);

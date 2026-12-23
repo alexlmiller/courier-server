@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+
 import { createExecutionContext, env, reset, waitOnExecutionContext } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { accountStub } from "../src/account/stub";
@@ -7,6 +8,7 @@ import { delivery, mailbox } from "../src/household/runtime";
 import { ACTIVITY } from "../src/household/shared";
 import worker from "../src/index";
 import { CAP_CORE, CAP_MAIL } from "../src/jmap/protocol";
+import { required } from "../src/util/required";
 
 const base = () =>
 	Object.assign({}, env, {
@@ -22,7 +24,7 @@ const base = () =>
 	});
 async function change(e: Env, action: Action, who = "sam") {
 	const d = directory(e);
-	const h = await d.human(who + "@example.org", "subject-" + who);
+	const h = await d.human(`${who}@example.org`, `subject-${who}`);
 	if (!h) throw new Error("not invited");
 	const plan = await d.plan(h, action, h.version);
 	return d.apply(h.principal, plan.id);
@@ -40,9 +42,10 @@ async function setup() {
 	await change(e, { op: "share", account: "family", member: "lee", role: "read" });
 	await change(e, { op: "clients", protocols: ["jmap", "carddav"] });
 	async function issue(person: string) {
-		return (
-			await change(e, { op: "password", name: "test", protocols: ["jmap", "carddav"] }, person)
-		).password!;
+		return required(
+			(await change(e, { op: "password", name: "test", protocols: ["jmap", "carddav"] }, person))
+				.password,
+		);
 	}
 	const sam = await issue("sam"),
 		lee = await issue("lee");
@@ -51,7 +54,7 @@ async function setup() {
 		const r = await worker.fetch(
 			new Request<unknown, IncomingRequestCfProperties<unknown>>(e.CLIENT_ORIGIN + path, {
 				method,
-				headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+				headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
 				...(body ? { body: JSON.stringify(body) } : {}),
 			}),
 			e,
@@ -78,7 +81,7 @@ describe("household", () => {
 	it("separates accounts, verifies principals and invalidates stale approvals", async () => {
 		const e = base(),
 			d = directory(e);
-		const owner = (await d.human(e.INSTALL_OWNER, "subject-sam"))!;
+		const owner = required(await d.human(e.INSTALL_OWNER, "subject-sam"));
 		expect(await d.human(e.INSTALL_OWNER, "someone-else")).toBeNull();
 		expect(await d.human("uninvited@example.org", "another")).toBeNull();
 		const plan = await d.plan(
@@ -88,7 +91,7 @@ describe("household", () => {
 		);
 		await d.apply("sam", plan.id);
 		await expect(async () => await d.apply("sam", plan.id)).rejects.toThrow();
-		const lee = (await d.human("lee@example.org", "subject-lee"))!;
+		const lee = required(await d.human("lee@example.org", "subject-lee"));
 		await expect(
 			async () => await d.plan(lee, { op: "sending", enabled: true }, lee.version),
 		).rejects.toThrow();
@@ -125,7 +128,7 @@ describe("household", () => {
 		expect((await req(lee, "/.well-known/caldav")).status).toBe(401);
 		expect((await req(lee, "/dav/", "PROPFIND")).status).toBe(207);
 		const token = await d.authenticate(lee, true);
-		await change(e, { op: "revoke", key: token!.app!.id }, "lee");
+		await change(e, { op: "revoke", key: required(required(token).app).id }, "lee");
 		expect((await req(lee, "/.well-known/jmap")).status).toBe(401);
 		expect((await req(sam, "/.well-known/jmap")).status).toBe(200);
 	});

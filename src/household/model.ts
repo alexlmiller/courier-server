@@ -328,11 +328,12 @@ export function sessionFor(s: State, id: string): Session {
 	if (personal.suspended || !personal.login) throw new Error("Account unavailable");
 	const boxes: PublicBox[] = [{ id: personal.id, address: personal.address, role: "owner" }];
 	for (const b of Object.values(s.accounts)) {
-		if (!b.login && !b.suspended && Object.hasOwn(b.members, id))
+		const membership = Object.hasOwn(b.members, id) ? b.members[id] : undefined;
+		if (!b.login && !b.suspended && membership)
 			boxes.push({
 				id: b.id,
 				address: b.address,
-				role: b.members[id]!,
+				role: membership,
 				members: Object.keys(b.members)
 					.filter((member) => !box(s, member).suspended)
 					.sort(),

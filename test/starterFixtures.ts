@@ -8,7 +8,7 @@ function category(id: string, name: string, slug: string): SplitDef {
 		id,
 		name,
 		kind: "category",
-		rule: "category:" + slug,
+		rule: `category:${slug}`,
 		onlyHere: true,
 		mac: "tab",
 		iPhone: "stack",

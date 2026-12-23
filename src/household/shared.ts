@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+
 import { accountStub } from "../account/stub";
 import type { Actor } from "../jmap/audit";
 import { validateRequest } from "../jmap/dispatch";
@@ -15,6 +16,7 @@ import {
 	RequestError,
 	resolveReferences,
 } from "../jmap/protocol";
+import { required } from "../util/required";
 import { directory, type Role } from "./model";
 import { scope } from "./runtime";
 
@@ -32,7 +34,7 @@ export function householdSession<
 	if (!h) return s;
 	s.state = String(h.version);
 	const caps: Record<string, unknown> = s.capabilities;
-	const personal = s.accounts[h.principal]!;
+	const personal = required(s.accounts[h.principal]);
 	const accounts: Record<string, unknown> = s.accounts;
 	Object.assign(personal, { name: h.boxes[0]?.address });
 	personal.accountCapabilities[CAP_OUTBOUND] = { senderAccess: true };
@@ -77,7 +79,7 @@ export async function sharedEnv(env: Env, target: string, write = false) {
 	if (!b || (write && b.role === "read")) return null;
 	if (b.role === "owner") return env;
 	// Always resolve the new scope from the original bucket, never nest prefixes.
-	const base = env.BASE_ENV!;
+	const base = required(env.BASE_ENV);
 	const runtime = await directory(base).runtime(target);
 	if (!runtime.active || !runtime.shared || runtime.version !== env.HOUSEHOLD?.version) return null;
 	return scope(base, runtime);
@@ -148,7 +150,7 @@ export async function sharedAgentRequest(
 }
 
 export async function multiRequest(env: Env, input: unknown, actor: Actor) {
-	const h = env.HOUSEHOLD!;
+	const h = required(env.HOUSEHOLD);
 	if (actor.kind === "agent" || h.agent) throw new Error("Use the delegated mailbox route");
 	let request: ReturnType<typeof validateRequest>;
 	try {
@@ -218,7 +220,7 @@ export async function multiRequest(env: Env, input: unknown, actor: Actor) {
 					reject("forbidden");
 					continue;
 				}
-				const member = await directory(env.BASE_ENV!).sharedAlertMember(b.id, h.principal);
+				const member = await directory(required(env.BASE_ENV)).sharedAlertMember(b.id, h.principal);
 				if (!member) {
 					reject("accountNotFound");
 					continue;

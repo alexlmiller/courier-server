@@ -21,9 +21,9 @@ beforeEach(async () => {
 async function request(cmd: string, body?: unknown, person = "sam") {
 	const ctx = createExecutionContext();
 	const res = await worker.fetch(
-		new Request<unknown, IncomingRequestCfProperties<unknown>>(ORIGIN + "/admin/server/" + cmd, {
+		new Request<unknown, IncomingRequestCfProperties<unknown>>(`${ORIGIN}/admin/server/${cmd}`, {
 			headers: {
-				...(await accessHeaders({ sub: person + "-login", email: person + "@example.org" })),
+				...(await accessHeaders({ sub: `${person}-login`, email: `${person}@example.org` })),
 				"Content-Type": "application/json",
 				origin: ORIGIN,
 			},

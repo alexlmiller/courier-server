@@ -236,7 +236,7 @@ export class Store {
 		if (!this.policy.shared) return true;
 		if (this.actor?.startsWith("agent:")) return false;
 		const who = this.actor?.split(":")[1];
-		const stamp = who ? this.storage.kv.get<number>("upload:" + who + ":" + blobId) : undefined;
+		const stamp = who ? this.storage.kv.get<number>(`upload:${who}:${blobId}`) : undefined;
 		return !!stamp && stamp > Date.now() - 86400000;
 	}
 

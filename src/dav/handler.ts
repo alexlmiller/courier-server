@@ -594,8 +594,8 @@ export class DavHandler {
 			// Omit unsupported properties from allprop. An explicit query gets a 404 propstat.
 			if (
 				this.protocols &&
-				((!this.protocols.includes("caldav") && k.startsWith("{" + NS.CALDAV + "}")) ||
-					(!this.protocols.includes("carddav") && k.startsWith("{" + NS.CARDDAV + "}")))
+				((!this.protocols.includes("caldav") && k.startsWith(`{${NS.CALDAV}}`)) ||
+					(!this.protocols.includes("carddav") && k.startsWith(`{${NS.CARDDAV}}`)))
 			) {
 				if (wanted) missing.push(tag(k, null));
 				continue;

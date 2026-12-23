@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+
 import { env, reset, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { Store } from "../src/account/store";
@@ -11,6 +12,7 @@ import { session } from "../src/jmap/routes";
 import { officialTopic } from "../src/push/envelope";
 import { notifySharedDevices } from "../src/push/shared";
 import { base64 } from "../src/util/ids";
+import { required } from "../src/util/required";
 
 async function setup() {
 	await reset();
@@ -195,8 +197,9 @@ it("derives per-mailbox tracking keys and leaves unbound contextual sorting off 
 	expect(off.TRACKING_HMAC_KEY).toBe("");
 	expect(offAdvertised.capabilities).not.toHaveProperty([CAP_TRACKING]);
 	expect(offAdvertised.primaryAccounts).not.toHaveProperty([CAP_TRACKING]);
-	expect(offAdvertised.accounts.sam!.accountCapabilities).not.toHaveProperty([CAP_TRACKING]);
-	expect(offAdvertised.accounts.sam!.accountCapabilities[CAP_TRIAGE].contextualImport).toBe(false);
+	const offCaps = required(offAdvertised.accounts.sam).accountCapabilities;
+	expect(offCaps).not.toHaveProperty([CAP_TRACKING]);
+	expect(offCaps[CAP_TRIAGE].contextualImport).toBe(false);
 
 	const on = await mailbox(
 		{ ...env, TRACKING_HMAC_KEY: "shared-secret", SEMANTIC_AI_ENABLED: "true" },
@@ -207,7 +210,7 @@ it("derives per-mailbox tracking keys and leaves unbound contextual sorting off 
 	expect(on.TRACKING_HMAC_KEY).not.toBe("shared-secret");
 	expect(onAdvertised.capabilities).toHaveProperty([CAP_TRACKING]);
 	expect(onAdvertised.primaryAccounts).toMatchObject({ [CAP_TRACKING]: "sam" });
-	expect(onAdvertised.accounts.sam!.accountCapabilities[CAP_TRACKING]).toEqual({
+	expect(required(onAdvertised.accounts.sam).accountCapabilities[CAP_TRACKING]).toEqual({
 		retentionDays: 180,
 	});
 });

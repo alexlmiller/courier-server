@@ -242,11 +242,11 @@ it("closes active sockets on suspension and keeps device registrations out after
 		const change = await plan(suspend);
 		const options = await owner.passkeyChallenge(
 			"agent-key",
-			"household:" + JSON.stringify(change),
+			`household:${JSON.stringify(change)}`,
 		);
 		const ctx = createExecutionContext();
 		const response = await worker.fetch(
-			new Request<unknown, IncomingRequestCfProperties<unknown>>(ORIGIN + "/admin/server/approve", {
+			new Request<unknown, IncomingRequestCfProperties<unknown>>(`${ORIGIN}/admin/server/approve`, {
 				method: "POST",
 				headers: {
 					...(await accessHeaders({ sub: "sam-login", email: "sam@example.org" })),
@@ -282,7 +282,7 @@ it("retires only the suspended member’s credentials and retries failed deletio
 	await lee.recordDeviceAccessToken("client", "phone", "phone.access", "Phone");
 	await d.associate("phone.access", "lee");
 	const key = await lee.agentKeyCreate("Assistant", "assistant", "assistant.access");
-	await d.associate("assistant.access", "lee", "key:" + key);
+	await d.associate("assistant.access", "lee", `key:${key}`);
 	const owner = accountStub(await mailbox(scoped, "sam"));
 	await owner.recordDeviceAccessToken("client", "owner", "owner.access", "Phone");
 	await d.associate("owner.access", "sam");

@@ -19,10 +19,10 @@ const signingRule =
 function message(from: string, subject: string, html: string) {
 	const raw = new TextEncoder().encode(
 		[
-			"Authentication-Results: mx.cloudflare.net; dmarc=pass header.from=" + from.split("@")[1],
-			"From: <" + from + ">",
-			"To: " + own[0],
-			"Subject: " + subject,
+			`Authentication-Results: mx.cloudflare.net; dmarc=pass header.from=${from.split("@")[1]}`,
+			`From: <${from}>`,
+			`To: ${own[0]}`,
+			`Subject: ${subject}`,
 			"Content-Type: text/html; charset=utf-8",
 			"",
 			html,

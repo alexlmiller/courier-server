@@ -605,7 +605,7 @@ adminRoutes.post("/admin/api/agents", async (c) => {
 			await directory(c.env).associate(
 				minted.clientId,
 				c.env.ACCOUNT_ID,
-				"key:" + id,
+				`key:${id}`,
 				c.env.HOUSEHOLD?.revokedBefore,
 			);
 	} catch {
@@ -628,7 +628,7 @@ adminRoutes.delete("/admin/api/agents/:id", async (c) => {
 	const tokenId = await accountStub(c.env).agentKeyRevoke(c.req.param("id"));
 	if (!tokenId) return c.body(null, 404, SECURITY);
 	if (household(c.env))
-		await directory(c.env).forgetAgent(c.env.ACCOUNT_ID, "key:" + c.req.param("id"));
+		await directory(c.env).forgetAgent(c.env.ACCOUNT_ID, `key:${c.req.param("id")}`);
 	try {
 		await revokeAgentToken(c.env, tokenId);
 		await accountStub(c.env).confirmTokenDeletion(tokenId);
@@ -699,7 +699,7 @@ adminRoutes.post("/admin/api/passkeys", async (c) => {
 adminRoutes.post("/admin/api/passkeys/:id/delete-options", async (c) => {
 	const options = await accountStub(c.env).passkeyChallenge(
 		"passkey-change",
-		"delete:" + c.req.param("id"),
+		`delete:${c.req.param("id")}`,
 	);
 	return c.json({ ...options, rpId: new URL(c.env.PUBLIC_ORIGIN).hostname }, 200, SECURITY);
 });

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { matchRoutingRule, type RoutingRule } from "../src/account/routing";
@@ -21,6 +22,7 @@ import {
 	validateSplits,
 } from "../src/triage/splits";
 import { courierAi, DIGEST_MODEL, EMBEDDING_MODEL } from "../src/triage/workers-ai";
+import { required } from "../src/util/required";
 
 const sender = "offers@promo.shop.example";
 const receiver = "alex@household.test";
@@ -28,9 +30,9 @@ function message(subject: string) {
 	return new TextEncoder().encode(
 		[
 			"Authentication-Results: mx.cloudflare.net; dmarc=pass header.from=promo.shop.example; spf=pass",
-			"From: " + sender,
-			"To: " + receiver,
-			"Subject: " + subject,
+			`From: ${sender}`,
+			`To: ${receiver}`,
+			`Subject: ${subject}`,
 			"Message-ID: <sample@promo.shop.example>",
 			"List-Unsubscribe: <https://promo.shop.example/unsubscribe>",
 			"Content-Type: text/plain",
@@ -182,7 +184,7 @@ describe("Starter inbox", () => {
 		});
 		commerce.overrides = { always: "from:@shop.example" };
 		expect(placeThread(splits, [msg]).placements[0]?.rollupId).toBe("preferred");
-		commerce.rollups[0]!.enabled = false;
+		required(commerce.rollups[0]).enabled = false;
 		expect(placeThread(splits, [msg]).placements[0]?.rollupId).toBe("shipping-updates");
 		commerce.overrides.never = "subject:shipped";
 		expect(placeThread(splits, [msg]).placements[0]?.id).toBe("other");
@@ -254,7 +256,7 @@ describe("Starter inbox", () => {
 		const object = "starter-preview";
 		await deliver(object, "Weekend special");
 		const before = await call(object, "Email/get", { properties: ["id", "mailboxIds", "triage"] });
-		const template = starterPresets()[0]!;
+		const template = required(starterPresets()[0]);
 		const splits = [
 			{ ...template, id: "sale", name: "Sale", rule: "subject:special", iPhone: "hidden" },
 			{ ...template, id: "deals", name: "Deals", rule: "subject:weekend", onlyHere: false },
