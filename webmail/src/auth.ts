@@ -293,7 +293,7 @@ export async function signOut() {
 	try {
 		await request(
 			"/grants/current/revoke",
-			{ method: "POST", headers: { Authorization: "Bearer " + sent } },
+			{ method: "POST", headers: { Authorization: `Bearer ${sent}` } },
 			sent,
 		);
 		location.replace(redirect);

@@ -16,7 +16,7 @@ export function collectPrivateDomains(store: Store, extra: readonly string[] = [
 
 export function matchesPrivateDomain(address: string, domains: ReadonlySet<string>) {
 	const domain = domainOf(address.trim()).replace(/\.$/, "");
-	for (const d of domains) if (domain === d || domain.endsWith("." + d)) return true;
+	for (const d of domains) if (domain === d || domain.endsWith(`.${d}`)) return true;
 	return false;
 }
 

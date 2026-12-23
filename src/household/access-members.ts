@@ -13,7 +13,7 @@ export function accessSetup(env: Env) {
 	const url = new URL("https://dash.cloudflare.com/?to=/:account/api-tokens");
 	url.searchParams.set("permissionGroupKeys", JSON.stringify(permissions));
 	url.searchParams.set("name", "Courier");
-	return { template: url.href, policies: policies.map((name) => env.INSTANCE_ID + " " + name) };
+	return { template: url.href, policies: policies.map((name) => `${env.INSTANCE_ID} ${name}`) };
 }
 
 // Only the installer's shared human Allow policy. Never change the WARP,

@@ -18,6 +18,7 @@ Session `capabilities`: `{}`. Account `accountCapabilities`:
 | `guestHoldSeconds` | `UnsignedInt` | 10. See [Guest messages](#guest-messages) |
 | `eventAlerts` | `Boolean` | The server sends [event alerts](#event-alerts) |
 | `feeds` | `Boolean` | Whether `FEED_URL_KEY` is set. When `false`, a [CalendarFeed](#type-calendarfeed) create or `url` update is `forbidden` |
+| `feedCreationId` | `Boolean` | Supports matching a pending create to a subscription after a lost reply |
 | `maxFeeds` | `UnsignedInt` | 20 |
 | `minFeedIntervalMinutes` | `UnsignedInt` | 15 |
 

@@ -59,3 +59,57 @@ jobs:
         run: |
           rustup show active-toolchain || rustup toolchain install
           cargo test --locked
+
+  integration:
+    if: github.event_name != 'pull_request' || github.event.action == 'ready_for_review' || github.event.label.name == 'run-ci'
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: courier-server
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: alexlmiller/courier-apps
+          ref: main
+          path: courier-apps
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: courier-server/package.json
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: pnpm install --frozen-lockfile
+        working-directory: courier-server
+      - name: Replay shared inbox responses in Swift
+        working-directory: courier-apps
+        run: scripts/check-household.sh ../courier-server
+      - name: Exercise native mail and calendar sync against a temporary local Worker
+        working-directory: courier-apps
+        env:
+          COURIER_IT_URL: http://127.0.0.1:8799/.well-known/jmap
+          COURIER_IT_TOKEN: courier-dev-token
+        run: |
+          log=$(mktemp)
+          # Give the build and Worker their own process group for cleanup.
+          set -m
+          scripts/local-mail-server.sh ../courier-server >"$log" 2>&1 &
+          worker=$!
+          cleanup() {
+            result=$?
+            kill -- "-$worker" 2>/dev/null || true
+            wait "$worker" 2>/dev/null || true
+            if [ "$result" -ne 0 ]; then cat "$log"; fi
+          }
+          trap cleanup EXIT
+          for attempt in {1..30}; do
+            kill -0 "$worker" 2>/dev/null || exit 1
+            if curl -fs --max-time 2 -H "Authorization: Bearer $COURIER_IT_TOKEN" "$COURIER_IT_URL" >/dev/null; then
+              break
+            fi
+            if [ "$attempt" -eq 30 ]; then exit 1; fi
+            sleep 1
+          done
+          swift test --no-parallel --filter 'LiveServerTests|LiveCalendarTests/anOutsideCalendarRoundTrip'

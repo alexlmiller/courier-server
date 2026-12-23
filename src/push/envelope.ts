@@ -123,7 +123,7 @@ export async function deliver(
 	const value = await seal(target.publicKey, message);
 	const collapse = base64(
 		new Uint8Array(
-			await crypto.subtle.digest("SHA-256", utf8.encode(value.recipient + ":" + opts.collapseId)),
+			await crypto.subtle.digest("SHA-256", utf8.encode(`${value.recipient}:${opts.collapseId}`)),
 		),
 	);
 	if (target.route !== "relay") {
@@ -136,7 +136,7 @@ export async function deliver(
 		method: "POST",
 		redirect: "manual",
 		signal: AbortSignal.timeout(10_000),
-		headers: { authorization: "Bearer " + cfg.relay.token, "content-type": "application/json" },
+		headers: { authorization: `Bearer ${cfg.relay.token}`, "content-type": "application/json" },
 		body: JSON.stringify({
 			token: target.deviceToken,
 			collapse,

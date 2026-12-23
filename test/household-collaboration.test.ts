@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+
 import { env, reset } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { accountStub } from "../src/account/stub";
@@ -14,11 +15,12 @@ import {
 	type Invocation,
 } from "../src/jmap/protocol";
 import { parseEmail } from "../src/mailcore";
+import { required } from "../src/util/required";
 
 async function setup() {
 	const dir = directory(env);
 	const login = async (person: string) => {
-		const member = await dir.human(person + "@example.org", "subject-" + person);
+		const member = await dir.human(`${person}@example.org`, `subject-${person}`);
 		if (!member) throw Error("missing fixture member");
 		return member;
 	};
@@ -41,14 +43,11 @@ async function setup() {
 		const raw = new TextEncoder().encode(
 			[
 				"From: Taylor <t@example.test>",
-				"To: " + address,
+				`To: ${address}`,
 				"Subject: Practice",
-				"Message-ID: <" + which + "@example.test>",
+				`Message-ID: <${which}@example.test>`,
 				...(parent
-					? [
-							"References: <" + parent + "@example.test>",
-							"In-Reply-To: <" + parent + "@example.test>",
-						]
+					? [`References: <${parent}@example.test>`, `In-Reply-To: <${parent}@example.test>`]
 					: []),
 				"",
 				"Can you come?",
@@ -86,21 +85,21 @@ async function setup() {
 	const sam = client("sam"),
 		lee = client("lee");
 	const boxes = (await lee("Mailbox/get")).list as { role: string; id: string }[];
-	const folder = (role: string) => boxes.find((x) => x.role === role)!.id;
+	const folder = (role: string) => required(boxes.find((x) => x.role === role)).id;
 	const inbox = folder("inbox"),
 		archive = folder("archive");
 	const email = async (user: typeof lee) =>
-		((await user("Email/get", { ids: [id] })).list as Args[])[0]!;
+		required(((await user("Email/get", { ids: [id] })).list as Args[])[0]);
 	const threadId = (await email(lee)).threadId as string;
 	const read = (user: typeof lee, seen = true) =>
 		user("Email/set", { update: { [id]: { "keywords/$seen": seen || null } } });
 	const dismiss = (user: typeof lee, ifInState?: unknown) =>
 		user("Email/set", {
 			ifInState,
-			update: { [id]: { ["mailboxIds/" + inbox]: null, ["mailboxIds/" + archive]: true } },
+			update: { [id]: { [`mailboxIds/${inbox}`]: null, [`mailboxIds/${archive}`]: true } },
 		});
 	const get = (user: typeof lee) => user("Collaboration/get", { ids: [threadId] });
-	const thread = async (user: typeof lee) => ((await get(user)).list as Args[])[0]!;
+	const thread = async (user: typeof lee) => required(((await get(user)).list as Args[])[0]);
 	const note = {
 		threadId,
 		clientId: crypto.randomUUID(),
@@ -223,16 +222,21 @@ describe("shared Family inbox", () => {
 		await post({ body: "first", mentions: [] });
 		const create = Object.fromEntries(
 			Array.from({ length: 20 }, (_, i) => [
-				"n" + i,
+				`n${i}`,
 				{ threadId, clientId: crypto.randomUUID(), body: String(i) },
 			]),
 		);
 		await sam("Collaboration/set", { create });
 		const { list } = await sam("Collaboration/get", { ids: [threadId] });
-		const page = (list as { notes: { id: string; body: string }[]; hasOlderNotes: boolean }[])[0]!;
+		const page = required(
+			(list as { notes: { id: string; body: string }[]; hasOlderNotes: boolean }[])[0],
+		);
 		expect(page.hasOlderNotes).toBe(true);
 		expect(page.notes.map((n) => n.body)).toEqual(Object.values(create).map((n) => n.body));
-		const previous = await sam("Collaboration/get", { ids: [threadId], before: page.notes[0]!.id });
+		const previous = await sam("Collaboration/get", {
+			ids: [threadId],
+			before: required(page.notes[0]).id,
+		});
 		expect(previous.list).toMatchObject([{ hasOlderNotes: false, notes: [{ body: "first" }] }]);
 	});
 });

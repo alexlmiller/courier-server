@@ -50,7 +50,7 @@ describe("passkeys", () => {
 	it("starts passkey setup when the edge presents an empty POST as a body stream", async () => {
 		const admin = { ...(await accessHeaders()), origin: "https://mail.test" };
 		// Use the shipped request helper without starting the page's DOM code.
-		const call = new Function("fetch", '"use strict"; return call;\n' + ADMIN_JS)(
+		const call = new Function("fetch", `"use strict"; return call;\n${ADMIN_JS}`)(
 			(path: string, init: RequestInit) =>
 				fetch(path, {
 					...init,
@@ -70,7 +70,7 @@ describe("passkeys", () => {
 			"navigator",
 			"fetch",
 			// Initialize the binary helpers, then stop before the page touches the DOM.
-			ADMIN_JS.replace(B64URL, () => B64URL + "\nreturn addPasskey;"),
+			ADMIN_JS.replace(B64URL, () => `${B64URL}\nreturn addPasskey;`),
 		);
 		const fetchOptions = async (path: string) => {
 			requests.push(path);
@@ -163,7 +163,7 @@ describe("passkeys", () => {
 		};
 		expect(state.passkeys.find((p) => p.id === a.id)?.name).toBe("Laptop");
 		const post = (path: string, data: unknown = {}) =>
-			fetch("/admin/api/passkeys" + path, {
+			fetch(`/admin/api/passkeys${path}`, {
 				method: "POST",
 				headers: { ...admin, "content-type": "application/json" },
 				body: JSON.stringify(data),
@@ -185,13 +185,13 @@ describe("passkeys", () => {
 			).status,
 		).toBe(201);
 		const remove = (id: string, approval?: unknown) =>
-			fetch("/admin/api/passkeys/" + id, {
+			fetch(`/admin/api/passkeys/${id}`, {
 				method: "DELETE",
 				headers: { ...admin, "content-type": "application/json" },
 				body: JSON.stringify({ approval }),
 			});
 		const confirm = async () => {
-			const o = await (await post("/" + a.id + "/delete-options")).json<{ challenge: string }>();
+			const o = await (await post(`/${a.id}/delete-options`)).json<{ challenge: string }>();
 			return second.assert(o.challenge);
 		};
 		expect((await remove(a.id)).status).toBe(403);

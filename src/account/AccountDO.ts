@@ -555,11 +555,7 @@ export class AccountDO extends DurableObject<Env> {
 	}
 	async configureMailbox(id: string, name: string) {
 		if (!household(this.base)) throw new Error("Households disabled");
-		if (
-			!this.base.ACCOUNT.idFromName(this.base.INSTANCE_ID + ":" + id + ":" + name).equals(
-				this.ctx.id,
-			)
-		)
+		if (!this.base.ACCOUNT.idFromName(`${this.base.INSTANCE_ID}:${id}:${name}`).equals(this.ctx.id))
 			throw new Error("Mailbox identity mismatch");
 		const previous = this.ctx.storage.kv.get<string>("account");
 		if (previous && previous !== id) throw new Error("Mailbox already assigned");
@@ -1859,7 +1855,7 @@ export class AccountDO extends DurableObject<Env> {
 		this.requireLive();
 		if (this.shared) {
 			if (!person) throw new Error("A shared upload needs a member");
-			this.ctx.storage.kv.put("upload:" + person + ":" + blobId, Date.now());
+			this.ctx.storage.kv.put(`upload:${person}:${blobId}`, Date.now());
 		}
 		// A repeated upload restarts the upload's lifetime (src/account/gc.ts).
 		this.store.run(
@@ -1940,7 +1936,7 @@ export class AccountDO extends DurableObject<Env> {
 		this.requireLive(true);
 		if (
 			!(await knownBlob(
-				person ? this.store.as("member:" + person) : this.store,
+				person ? this.store.as(`member:${person}`) : this.store,
 				this.env.BLOBS,
 				blobId,
 			))
@@ -2365,7 +2361,7 @@ export class AccountDO extends DurableObject<Env> {
 		const pending = await directory(this.base).transition();
 		if (!pending || pending.id !== change || pending.action.op !== "activate" || pending.abortBy)
 			throw new Error("No pending restore");
-		const digest = await consentDigest("cancel-restore:" + change);
+		const digest = await consentDigest(`cancel-restore:${change}`);
 		if (
 			this.mode() !== "fenced" ||
 			pending.action.account !== this.env.ACCOUNT_ID ||
@@ -2451,7 +2447,7 @@ export class AccountDO extends DurableObject<Env> {
 			this.store,
 			this.relyingParty(),
 			approval,
-			await consentDigest("delete:" + id),
+			await consentDigest(`delete:${id}`),
 			"passkey-change",
 		);
 		this.requireLive();
@@ -2490,7 +2486,7 @@ export class AccountDO extends DurableObject<Env> {
 	// same transaction as rotation or revocation. This also works while the
 	// mailbox is suspended and its normal jobs are intentionally paused.
 	private queueToken(token: RetiredToken) {
-		this.ctx.storage.kv.put("retired:" + token.tokenId, token);
+		this.ctx.storage.kv.put(`retired:${token.tokenId}`, token);
 	}
 	async retiredTokens() {
 		this.requireLive();
@@ -2501,7 +2497,7 @@ export class AccountDO extends DurableObject<Env> {
 	}
 	async confirmTokenDeletion(tokenId: string) {
 		this.requireLive();
-		this.ctx.storage.kv.delete("retired:" + tokenId);
+		this.ctx.storage.kv.delete(`retired:${tokenId}`);
 	}
 
 	/**
@@ -2578,7 +2574,7 @@ export class AccountDO extends DurableObject<Env> {
 		this.queueToken({
 			tokenId: row.token_id,
 			accessClientId: row.access_client_id,
-			agent: "key:" + id,
+			agent: `key:${id}`,
 		});
 		this.store.run("UPDATE agent_key SET revoked_at = ? WHERE id = ?", now, id);
 		// The key's grant id (agentCheck): calls already past /mcp are refused too.

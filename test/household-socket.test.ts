@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+
 import { env, reset } from "cloudflare:test";
 import { expect, it } from "vitest";
 import { accountStub } from "../src/account/stub";
@@ -6,6 +7,7 @@ import { type Action, directory } from "../src/household/model";
 import { mailbox } from "../src/household/runtime";
 import { acceptMessage } from "../src/ingest/accept";
 import { parseEmail } from "../src/mailcore";
+import { required } from "../src/util/required";
 import { listen } from "./household-socket";
 
 async function setup() {
@@ -34,7 +36,7 @@ async function setup() {
 
 async function deliver(accountId: string) {
 	const scope = await mailbox(env, accountId);
-	const address = accountId + "@household.test";
+	const address = `${accountId}@household.test`;
 	const raw = new TextEncoder().encode(
 		"From: sender@example.test\r\nTo: " +
 			address +
@@ -82,7 +84,7 @@ it("drops in-flight hints on loss of access and never broadcasts private state t
 	const { dir, apply } = await setup();
 	const lee = await listen("lee");
 	const epoch = async () =>
-		(await dir.sharedAlertMembers("family")).find((m) => m.id === "lee")!.epoch;
+		required((await dir.sharedAlertMembers("family")).find((m) => m.id === "lee")).epoch;
 	const old = await epoch();
 	const deliverHint = (e: number) =>
 		lee.account.sharedStateChange("family", e, {

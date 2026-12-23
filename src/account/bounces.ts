@@ -108,8 +108,8 @@ export function applyInboundBounce(
 			since,
 		);
 		// An address alone cannot choose between two recent submissions.
-		if (matches.length !== 1) continue;
-		const row = matches[0]!;
+		const row = matches[0];
+		if (!row || matches.length !== 1) continue;
 		detail ||= reason;
 		store.run(
 			"UPDATE recipient_status SET state = 'bounced', smtp_reply = ?, updated_at = ? WHERE submission_id = ? AND rcpt = ?",

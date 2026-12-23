@@ -33,10 +33,10 @@ export type Actor = SharedAccess &
 	);
 
 export function actorId(actor: Actor): string {
-	if (actor.kind === "agent" && actor.member) return "agent:" + actor.member + ":" + actor.clientId;
+	if (actor.kind === "agent" && actor.member) return `agent:${actor.member}:${actor.clientId}`;
 	return actor.kind === "owner"
 		? actor.member
-			? "member:" + actor.member
+			? `member:${actor.member}`
 			: "owner"
 		: `${actor.kind}:${actor.clientId}`;
 }

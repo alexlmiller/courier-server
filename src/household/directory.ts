@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+
 import { DurableObject } from "cloudflare:workers";
 import { parseRelay } from "../push/envelope";
+import { required } from "../util/required";
 import {
 	type Action,
 	accountRole,
@@ -53,7 +55,7 @@ export class DirectoryDO extends DurableObject<Env> {
 		const login = email(this.env.INSTALL_OWNER);
 		check(
 			login.includes("@") &&
-				address.endsWith("@" + this.env.PRIMARY_DOMAIN) &&
+				address.endsWith(`@${this.env.PRIMARY_DOMAIN}`) &&
 				this.env.INSTALL_KEY,
 			"Incomplete bootstrap settings",
 		);
@@ -85,7 +87,7 @@ export class DirectoryDO extends DurableObject<Env> {
 		return state;
 	}
 	private key() {
-		return this.env.INSTALL_KEY!;
+		return required(this.env.INSTALL_KEY);
 	}
 	async human(who: string, subject: string): Promise<Session | null> {
 		const s = this.state();
@@ -116,7 +118,7 @@ export class DirectoryDO extends DurableObject<Env> {
 			session.boxes = session.boxes.filter(
 				(b) => b.role === "owner" || session.agentShares?.some((g) => g.account === b.id),
 			);
-			session.management = s.delegates[entry.id + ":" + entry.agent];
+			session.management = s.delegates[`${entry.id}:${entry.agent}`];
 		} else session.device = true;
 		session.operator = session.operator && session.management === "operator";
 		return session;
@@ -143,19 +145,19 @@ export class DirectoryDO extends DurableObject<Env> {
 		);
 		if (
 			!entries.length &&
-			!s.delegates[account + ":" + agent] &&
+			!s.delegates[`${account}:${agent}`] &&
 			!s.agentShares?.some((g) => g.member === account && g.agent === agent)
 		)
 			return;
 		for (const [key] of entries) delete s.services[key];
-		delete s.delegates[account + ":" + agent];
+		delete s.delegates[`${account}:${agent}`];
 		s.agentShares = (s.agentShares ?? []).filter((g) => g.member !== account || g.agent !== agent);
 		s.version++;
 		this.put("directory", s);
 	}
 	async authenticate(token: string, client: boolean, username = ""): Promise<Session | null> {
 		if (!token.startsWith("courier-") || token.length > 140) return null;
-		const hash = await keyFor(this.key(), "app:" + token);
+		const hash = await keyFor(this.key(), `app:${token}`);
 		const s = this.state();
 		const p = s.passwords.find((row) => row.hash === hash);
 		if (!p || box(s, p.owner).suspended) return null;
@@ -176,7 +178,7 @@ export class DirectoryDO extends DurableObject<Env> {
 	async resolve(recipient: string): Promise<string | null> {
 		const s = this.state();
 		const to = email(recipient);
-		if (!to.endsWith("@" + this.env.PRIMARY_DOMAIN)) return null;
+		if (!to.endsWith(`@${this.env.PRIMARY_DOMAIN}`)) return null;
 		const exact = s.aliases[to] ?? (s.plus ? s.aliases[to.replace(/\+[^@]+@/, "@")] : null);
 		const name = exact?.id ?? s.catchAll;
 		return name && !box(s, name).suspended ? name : null;
@@ -190,7 +192,7 @@ export class DirectoryDO extends DurableObject<Env> {
 				(g) =>
 					g.account === account &&
 					g.role === "send" &&
-					actor === "agent:" + g.member + ":" + g.agent &&
+					actor === `agent:${g.member}:${g.agent}` &&
 					b.members[g.member] === "send" &&
 					!box(s, g.member).suspended &&
 					Object.values(s.services).some((e) => e.id === g.member && e.agent === g.agent),
@@ -236,7 +238,7 @@ export class DirectoryDO extends DurableObject<Env> {
 		const b = box(s, name);
 		const secrets: Record<string, string> = {};
 		for (const [k, v] of Object.entries(s.secrets))
-			secrets[k] = await crypt(this.key(), this.env.INSTANCE_ID + ":" + k, v, true);
+			secrets[k] = await crypt(this.key(), `${this.env.INSTANCE_ID}:${k}`, v, true);
 		return {
 			id: b.id,
 			object: b.object,
@@ -255,7 +257,7 @@ export class DirectoryDO extends DurableObject<Env> {
 		check(!session.app && !session.device);
 		const person = sessionFor(s, session.principal);
 		if (session.agent) {
-			const role = s.delegates[session.principal + ":" + session.agent];
+			const role = s.delegates[`${session.principal}:${session.agent}`];
 			check(
 				role && role === session.management && (role !== "operator" || person.operator),
 				"No settings grant for this key",
@@ -297,7 +299,7 @@ export class DirectoryDO extends DurableObject<Env> {
 			),
 			delegates: Object.fromEntries(
 				Object.entries(s.delegates)
-					.filter(([k]) => k.startsWith(p.principal + ":"))
+					.filter(([k]) => k.startsWith(`${p.principal}:`))
 					.map(([k, v]) => [k.slice(p.principal.length + 1), v]),
 			),
 			pending: this.pending(s, p.principal).filter(
@@ -333,7 +335,7 @@ export class DirectoryDO extends DurableObject<Env> {
 	}
 	private createAccount(s: State, account: string, address: string, login?: string) {
 		check(!(account in s.accounts) && !s.aliases[address], "Account or address already exists");
-		check(address.endsWith("@" + this.env.PRIMARY_DOMAIN), "Use the configured mail domain");
+		check(address.endsWith(`@${this.env.PRIMARY_DOMAIN}`), "Use the configured mail domain");
 		check(
 			!login || !Object.values(s.accounts).some((a) => a.login === login),
 			"Login already in use",
@@ -386,7 +388,7 @@ export class DirectoryDO extends DurableObject<Env> {
 			case "alias": {
 				const b = box(s, op.account);
 				check(
-					op.address !== b.address && op.address.endsWith("@" + this.env.PRIMARY_DOMAIN),
+					op.address !== b.address && op.address.endsWith(`@${this.env.PRIMARY_DOMAIN}`),
 					"Invalid alias",
 				);
 				const existing = s.aliases[op.address];
@@ -517,7 +519,7 @@ export class DirectoryDO extends DurableObject<Env> {
 					Object.values(s.services).some((x) => x.agent === op.agent && x.id === c.by),
 					"Choose one of your agent keys",
 				);
-				const k = c.by + ":" + op.agent;
+				const k = `${c.by}:${op.agent}`;
 				if (op.role === "none") delete s.delegates[k];
 				else s.delegates[k] = op.role;
 				break;
@@ -534,7 +536,7 @@ export class DirectoryDO extends DurableObject<Env> {
 		const actor = sessionFor(s, person);
 		if (plan.actor !== "browser") {
 			actor.agent = plan.actor;
-			actor.management = s.delegates[person + ":" + plan.actor];
+			actor.management = s.delegates[`${person}:${plan.actor}`];
 		}
 		check(available(this.personnel(actor, s), plan.action.op));
 		return plan;
@@ -544,8 +546,8 @@ export class DirectoryDO extends DurableObject<Env> {
 		const op = c.action;
 		let password: string | undefined, hash: string | undefined, sealed: string | undefined;
 		if (op.op === "password") {
-			password = "courier-" + crypto.randomUUID() + crypto.randomUUID();
-			hash = await keyFor(this.key(), "app:" + password);
+			password = `courier-${crypto.randomUUID()}${crypto.randomUUID()}`;
+			hash = await keyFor(this.key(), `app:${password}`);
 		}
 		if (op.op === "secret" && !op.remove) {
 			check(secret && secret.length < 16384, "A value is required");
@@ -565,7 +567,7 @@ export class DirectoryDO extends DurableObject<Env> {
 				if (cfg.redirect_uris)
 					check(
 						cfg.redirect_uris.includes(
-							new URL(this.env.PUBLIC_ORIGIN).origin + "/admin/google/callback",
+							`${new URL(this.env.PUBLIC_ORIGIN).origin}/admin/google/callback`,
 						),
 						"Redirect URL missing",
 					);
@@ -574,7 +576,7 @@ export class DirectoryDO extends DurableObject<Env> {
 					clientSecret: cfg.clientSecret ?? cfg.client_secret,
 				});
 			}
-			sealed = await crypt(this.key(), this.env.INSTANCE_ID + ":" + op.key, secret);
+			sealed = await crypt(this.key(), `${this.env.INSTANCE_ID}:${op.key}`, secret);
 		}
 		const s = this.state();
 		check(
@@ -653,7 +655,7 @@ export class DirectoryDO extends DurableObject<Env> {
 	}
 	async backup() {
 		const s = this.state();
-		const key = "directory/" + this.env.INSTANCE_ID + "/" + s.version + ".json";
+		const key = `directory/${this.env.INSTANCE_ID}/${s.version}.json`;
 		const data = await crypt(
 			this.key(),
 			key,

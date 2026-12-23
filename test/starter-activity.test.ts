@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { Store } from "../src/account/store";
 import { namedStub } from "../src/account/stub";
 import { describeActivity } from "../src/household/activity";
 import { PAGE_SIZE, readActivity } from "../src/household/activity-log";
+import { required } from "../src/util/required";
 
 describe("Shared activity", () => {
 	it("keeps the original submitter across both activity cursors", async () => {
@@ -56,7 +58,7 @@ describe("Shared activity", () => {
 			const bob = store.as("member:bob");
 			store.tx(() => {
 				store.change("Email", "item", "c");
-				for (let i = 0; i < PAGE_SIZE; i++) store.change("Mailbox", "box" + i, "c");
+				for (let i = 0; i < PAGE_SIZE; i++) store.change("Mailbox", `box${i}`, "c");
 				bob.run("INSERT INTO email_keyword(email_id,keyword) VALUES (?,?)", "item", "$seen");
 				bob.change("Email", "item", "u");
 				store.run("INSERT INTO email_keyword(email_id,keyword) VALUES (?,?)", "item", "$answered");
@@ -65,14 +67,18 @@ describe("Shared activity", () => {
 			const newest = readActivity(store, 0, Number.MAX_SAFE_INTEGER);
 			expect(newest).toHaveLength(PAGE_SIZE);
 			expect(newest[1]?.actor).toBe("member:bob");
-			expect(describeActivity(newest[1]!)).toBe("Marked read");
-			expect(describeActivity(newest[0]!)).toBe("Marked as replied");
-			const older = readActivity(store, 0, newest.at(-1)!.seq);
+			expect(describeActivity(required(newest[1]))).toBe("Marked read");
+			expect(describeActivity(required(newest[0]))).toBe("Marked as replied");
+			const older = readActivity(store, 0, required(newest.at(-1)).seq);
 			expect(older.at(-1)?.item).toBe("item");
-			const forward = readActivity(store, newest[1]!.seq);
+			const forward = readActivity(store, required(newest[1]).seq);
 			expect(forward).toHaveLength(1);
 			expect(forward[0]).not.toHaveProperty("previous");
-			const sent = { ...newest[0]!, kind: "EmailSubmission", detail: { state: "accepted" } };
+			const sent = {
+				...required(newest[0]),
+				kind: "EmailSubmission",
+				detail: { state: "accepted" },
+			};
 			expect(describeActivity(sent)).toBe("Send accepted");
 			expect(describeActivity({ ...sent, detail: { state: "unknown" } })).toContain("unknown");
 			expect(() => readActivity(store, 0, -1)).toThrow("Invalid activity cursor");

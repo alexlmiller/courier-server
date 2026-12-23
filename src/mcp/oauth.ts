@@ -165,7 +165,7 @@ const COURIER_REDIRECT_URI = `${officialAppID}:/oauth/callback`;
 function enrollmentRedirect(env: Env, requested: string | null): string | null {
 	if (requested === null || requested === COURIER_REDIRECT_URI) return COURIER_REDIRECT_URI;
 	for (const id of selfBuildIDs(env.COURIER_CALLBACK_SCHEMES)) {
-		if (requested === id + ":/oauth/callback") return requested;
+		if (requested === `${id}:/oauth/callback`) return requested;
 	}
 	return null;
 }

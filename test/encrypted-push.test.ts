@@ -19,7 +19,7 @@ async function pair() {
 		"deriveBits",
 	])) as CryptoKeyPair;
 	const raw = (await crypto.subtle.exportKey("raw", keys.publicKey)) as ArrayBuffer;
-	return { publicKey: recipient + "." + base64(new Uint8Array(raw)), secret: keys.privateKey };
+	return { publicKey: `${recipient}.${base64(new Uint8Array(raw))}`, secret: keys.privateKey };
 }
 describe("encrypted notifications", () => {
 	it("opens with the device key and a fresh ephemeral key per alert", async () => {
@@ -82,7 +82,7 @@ describe("encrypted notifications", () => {
 		const req = (token: string) =>
 			new Request(relay.url, {
 				method: "POST",
-				headers: { Authorization: "Bearer " + token },
+				headers: { Authorization: `Bearer ${token}` },
 				body: "{}",
 			});
 		expect((await publish(req("unknown"), env)).status).toBe(403);

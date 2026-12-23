@@ -564,7 +564,7 @@ export function loginSenderPrior(store: Store, sender: string): number {
 	if (!s) return 0;
 	const rows = store.all<{ kind: string; n: number }>(
 		LOGIN_PRIOR_SQL,
-		'from_addr : "' + s.replaceAll('"', '""') + '"',
+		`from_addr : "${s.replaceAll('"', '""')}"`,
 		s,
 	);
 	let score = 0;
