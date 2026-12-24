@@ -38,7 +38,6 @@ import {
 	emailSender,
 	getSenderStats,
 	isAgentActor,
-	loginSenderPrior,
 	recordReplySignal,
 	recordSenderImportant,
 	recordSenderReceived,
@@ -56,6 +55,13 @@ import {
 	splitCategory,
 } from "./splits";
 import { loadModelPair } from "./train";
+import {
+	dismissedLogin,
+	type MessageCard,
+	type MessageTreatment,
+	messageTreatment,
+	visibleFacts,
+} from "./treatment";
 
 export {
 	buildClassifierState,
@@ -148,7 +154,7 @@ export interface ShadowVerdict {
 	catProb: number | null;
 }
 
-export interface TriageResult extends Verdict {
+export interface TriageResult extends Verdict, MessageTreatment {
 	facts: KeyFact[];
 	replyAsk: string | null;
 	/** The authenticated sender is one of the owner's addresses. */
@@ -256,8 +262,8 @@ export function runTriage(
 	const threadParticipant = isThreadParticipant(store, parsed, emailId);
 	const alertSender = authFrom ? listedSender(store, ALERT_SENDERS_KEY, authFrom) : false;
 	const rawSenderCat = authFrom ? senderCategorySetting(store, authFrom) : null;
-	const senderPrior = authFrom ? loginSenderPrior(store, authFrom) : 0;
-	const login = detectLogin(parsed, { authFrom, raw, anchors, senderPrior });
+	const suppressed = dismissedLogin(store, parsed, authFrom, emailId);
+	const login = detectLogin(parsed, { authFrom, raw, anchors, suppressed });
 	const input = {
 		parsed,
 		authFrom,
@@ -397,18 +403,19 @@ export function runTriage(
 	}
 
 	const facts = keyFacts(parsed, authFrom, login);
-	const hasLoginFact = facts.some((f) => f.kind === "code" || f.kind === "loginLink");
+	const treatment = messageTreatment(parsed, login, facts);
 	const rollupOnly = correctedCategory !== null || forcedOverride || senderPinned;
 	const needsContextual =
 		classifiableSplits(splits).length > 0 &&
 		verdict.category !== "code" &&
-		!hasLoginFact &&
+		!treatment.sensitive &&
 		notice !== "document signing" &&
 		verdict.reason !== "delivery bounce" &&
 		(!rollupOnly || groupsForCategory(splits, verdict.category).length > 0);
 
 	return {
 		...verdict,
+		...treatment,
 		facts,
 		replyAsk: replyAsk(input, ownLower),
 		fromOwner: !!authFrom && ownLower.includes(authFrom),
@@ -436,7 +443,7 @@ export function runTriage(
  */
 export function upsertTriage(store: Store, emailId: string, t: TriageResult): void {
 	const old = store.one<Row>(
-		"SELECT importance, reason, category, rollup_key, facts, reply_ask, rules_version, model_version, model_prob, message_type, subject_key, state, rollup_id, splits_version, ai_model, ai_confidence FROM triage WHERE email_id = ?",
+		"SELECT importance, reason, category, rollup_key, facts, reply_ask, rules_version, model_version, model_prob, message_type, subject_key, state, rollup_id, splits_version, ai_model, ai_confidence, cards, sensitive FROM triage WHERE email_id = ?",
 		emailId,
 	);
 	const hadImportant = !!store.one(
@@ -468,6 +475,8 @@ export function upsertTriage(store: Store, emailId: string, t: TriageResult): vo
 	const category = correctedCategory ?? t.category;
 	const reason = correctedCategory !== null ? "corrected" : t.reason;
 	const factsJson = JSON.stringify(t.facts);
+	const cards = JSON.stringify(t.cards);
+	const sensitive = t.sensitive ? 1 : 0;
 	const modelVersion = correctedCategory !== null ? null : (t.modelVersion ?? null);
 	const modelProb = correctedCategory !== null ? null : (t.modelProb ?? null);
 	const messageType = t.messageType ?? null;
@@ -491,6 +500,8 @@ export function upsertTriage(store: Store, emailId: string, t: TriageResult): vo
 		old.category !== category ||
 		old.reason !== reason ||
 		old.facts !== factsJson ||
+		old.cards !== cards ||
+		old.sensitive !== sensitive ||
 		old.rollup_key !== t.rollupKey ||
 		old.reply_ask !== t.replyAsk ||
 		old.model_version !== modelVersion ||
@@ -504,8 +515,8 @@ export function upsertTriage(store: Store, emailId: string, t: TriageResult): vo
 		old.ai_confidence !== aiConfidence;
 	if (rowChanged || old.rules_version !== RULES_VERSION) {
 		store.run(
-			`INSERT INTO triage (email_id, importance, reason, category, rollup_key, facts, reply_ask, rules_version, model_version, model_prob, message_type, subject_key, state, rollup_id, splits_version, ai_model, ai_confidence)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			`INSERT INTO triage (email_id, importance, reason, category, rollup_key, facts, reply_ask, rules_version, model_version, model_prob, message_type, subject_key, state, rollup_id, splits_version, ai_model, ai_confidence, cards, sensitive)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (email_id) DO UPDATE SET
 				importance = excluded.importance,
 				reason = excluded.reason,
@@ -522,7 +533,8 @@ export function upsertTriage(store: Store, emailId: string, t: TriageResult): vo
 				rollup_id = excluded.rollup_id,
 				splits_version = excluded.splits_version,
 				ai_model = excluded.ai_model,
-				ai_confidence = excluded.ai_confidence`,
+				ai_confidence = excluded.ai_confidence,
+				cards=excluded.cards, sensitive=excluded.sensitive`,
 			emailId,
 			importance,
 			reason,
@@ -540,6 +552,8 @@ export function upsertTriage(store: Store, emailId: string, t: TriageResult): vo
 			splitsVer,
 			aiModel,
 			aiConfidence,
+			cards,
+			sensitive,
 		);
 	}
 	const wantImportant = corrected ? hadImportant : importance === "high";
@@ -563,8 +577,8 @@ export function upsertTriage(store: Store, emailId: string, t: TriageResult): vo
  */
 export function recordImportedTriage(store: Store, emailId: string, t: TriageResult): void {
 	store.run(
-		`INSERT INTO triage (email_id, importance, reason, category, rollup_key, facts, reply_ask, rules_version, model_version, model_prob, message_type, subject_key, state, rollup_id, splits_version, ai_model, ai_confidence)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO triage (email_id, importance, reason, category, rollup_key, facts, reply_ask, rules_version, model_version, model_prob, message_type, subject_key, state, rollup_id, splits_version, ai_model, ai_confidence, cards, sensitive)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		emailId,
 		t.importance,
 		t.reason,
@@ -582,6 +596,8 @@ export function recordImportedTriage(store: Store, emailId: string, t: TriageRes
 		t.splitsVersion ?? null,
 		t.aiModel ?? null,
 		t.aiConfidence ?? null,
+		JSON.stringify(t.cards),
+		t.sensitive ? 1 : 0,
 	);
 	if (t.shadow) {
 		store.run(
@@ -615,8 +631,8 @@ export function recordTriage(
 	own: readonly string[] = [],
 ): void {
 	store.run(
-		`INSERT INTO triage (email_id, importance, reason, category, rollup_key, facts, reply_ask, rules_version, model_version, model_prob, message_type, subject_key, state, rollup_id, splits_version, ai_model, ai_confidence)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO triage (email_id, importance, reason, category, rollup_key, facts, reply_ask, rules_version, model_version, model_prob, message_type, subject_key, state, rollup_id, splits_version, ai_model, ai_confidence, cards, sensitive)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		emailId,
 		t.importance,
 		t.reason,
@@ -634,6 +650,8 @@ export function recordTriage(
 		t.splitsVersion ?? null,
 		t.aiModel ?? null,
 		t.aiConfidence ?? null,
+		JSON.stringify(t.cards),
+		t.sensitive ? 1 : 0,
 	);
 	if (t.shadow) {
 		store.run(
@@ -717,6 +735,8 @@ type Row = {
 	category: string;
 	rollup_key: string | null;
 	facts: string;
+	cards: string;
+	sensitive: number;
 	reply_ask: string | null;
 	rules_version: number;
 	model_version: number | null;
@@ -733,13 +753,15 @@ type Row = {
 /** The Email `triage` property, or null for mail triage hasn't seen (junk, or older mail). */
 export function triageProperty(store: Store, emailId: string): Args | null {
 	const r = store.one<Row>("SELECT * FROM triage WHERE email_id = ?", emailId);
+	const cards: MessageCard[] = r ? JSON.parse(r.cards) : [];
 	return r
 		? {
 				importance: r.importance,
 				reason: r.reason,
 				category: r.category,
 				rollupKey: r.rollup_key,
-				keyFacts: JSON.parse(r.facts),
+				keyFacts: visibleFacts(JSON.parse(r.facts), cards),
+				cards,
 				replyAsk: r.reply_ask,
 				rulesVersion: r.rules_version,
 				...(r.model_version !== null

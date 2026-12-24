@@ -126,7 +126,7 @@ describe("P2-7: alert policy and APNs client", () => {
 				headers: [["From", "<noreply@bank.example>"]],
 			});
 			expect(alertReason(store, forged)).toBeNull();
-			expect(alertReason(store, authed("noreply@bank.example", "Your code is 552211"))).toBe(
+			expect(alertReason(store, authed("noreply@bank.example", "Your login code is 552211"))).toBe(
 				"code",
 			);
 			store.tx(() =>
@@ -138,7 +138,7 @@ describe("P2-7: alert policy and APNs client", () => {
 				),
 			);
 			// Sure login codes bypass Mute (Blocked senders still go to Junk before alertReason).
-			expect(alertReason(store, authed("noreply@bank.example", "Your code is 552211"))).toBe(
+			expect(alertReason(store, authed("noreply@bank.example", "Your login code is 552211"))).toBe(
 				"code",
 			);
 			// Ordinary mail from the muted sender stays quiet.

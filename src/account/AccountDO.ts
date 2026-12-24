@@ -37,7 +37,7 @@ import {
 	rebuildBounds,
 } from "../dav/handler";
 import { holdAll, runHold } from "../dav/hold";
-import { calendarPart, runImipIn, runItipOut } from "../dav/imip";
+import { runImipIn, runItipOut } from "../dav/imip";
 import { applyRule, type RuleRow } from "../dav/sync-rules";
 import { nextCheck, scheduleRule } from "../dav/sync-touch";
 import { extractVCardEmails } from "../dav/vcard";
@@ -1689,15 +1689,10 @@ export class AccountDO extends DurableObject<Env> {
 						tries: 0,
 					});
 				}
-				const hasSureCode = !!triage?.facts.some(
-					(f) => f.kind === "code" && f.confidence !== "probable",
-				);
-				const hasSureLink = !!triage?.facts.some(
-					(f) => f.kind === "loginLink" && f.confidence !== "probable",
-				);
-				const hasAnyLoginFact = !!triage?.facts.some(
-					(f) => f.kind === "code" || f.kind === "loginLink",
-				);
+				const authCard = triage?.cards.find((c) => c.kind === "authentication");
+				const calendar = triage?.cards.some((c) => c.kind === "calendar") ?? false;
+				const hasSureCode = authCard?.actions.includes("copyCode") ?? false;
+				const hasSureLink = authCard?.actions.includes("openLink") ?? false;
 				const kind = autoDisposing
 					? null
 					: (alertReason(store, parsed, {
@@ -1715,8 +1710,8 @@ export class AccountDO extends DurableObject<Env> {
 					!!triage &&
 					triage.needsContextual === true &&
 					triage.category !== "code" &&
-					!hasAnyLoginFact;
-				if (triage && !hasAnyLoginFact) {
+					!triage.sensitive;
+				if (triage && !triage.sensitive) {
 					noteDelivery(store, emailId, thread.t, triage, contextualEnabled);
 					if (initialRole === "trash" || initialRole === "archive")
 						store.run("UPDATE triage_review SET disposed=1 WHERE email_id=?", emailId);
@@ -1725,7 +1720,7 @@ export class AccountDO extends DurableObject<Env> {
 					triage?.rollupOnly || triage?.importance === "high" || hasSureCode || hasSureLink;
 				// Mail with a calendar part alerts after iMIP has looked at it: an applied invitation
 				// alerts as one (docs/extensions/calendar.md "Event alerts").
-				if (calendarPart(parsed) !== null)
+				if (calendar)
 					store.enqueueJob("imip", Date.now(), {
 						emailId,
 						kind,
@@ -1735,7 +1730,7 @@ export class AccountDO extends DurableObject<Env> {
 					store.enqueueJob("alert", Date.now(), { emailId, kind });
 				// Decision #3: expire Sure login codes / sign-in / verify links after 1 hour
 				// (never auto-mark-read password-reset emails).
-				if (triage?.category === "code" && triage.loginKind !== "reset") {
+				if (authCard && authCard.purpose !== "reset" && triage?.category === "code") {
 					store.enqueueJob("login-expire", Date.now() + LOGIN_EXPIRE_MS, {
 						emailId,
 						markRead: true,
@@ -1745,8 +1740,8 @@ export class AccountDO extends DurableObject<Env> {
 					store.enqueueJob("triage-classify", Date.now(), {
 						emailId,
 						rollupOnly: !!triage?.rollupOnly,
-						deferAlert: calendarPart(parsed) === null && !immediateAlert,
-						fallbackKind: calendarPart(parsed) === null && !immediateAlert ? kind : null,
+						deferAlert: !calendar && !immediateAlert,
+						fallbackKind: !calendar && !immediateAlert ? kind : null,
 					} satisfies TriageClassifyPayload);
 				}
 			}

@@ -166,6 +166,10 @@ describe("attachment filename search", () => {
 				sql.exec("ALTER TABLE cal_account DROP COLUMN google_sub");
 				sql.exec("ALTER TABLE cal_account DROP COLUMN google_can_write");
 				sql.exec("DROP TABLE email_fts_names");
+				sql.exec("DROP INDEX dismissed_template");
+				sql.exec("ALTER TABLE triage DROP COLUMN cards");
+				sql.exec("ALTER TABLE triage DROP COLUMN sensitive");
+				sql.exec("ALTER TABLE triage DROP COLUMN auth_dismissed");
 				const previous = MIGRATIONS.findIndex((m) =>
 					m.includes("CREATE VIRTUAL TABLE email_fts_names"),
 				);

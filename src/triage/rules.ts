@@ -20,7 +20,7 @@ import { CONSUMER_DOMAINS } from "../util/consumer-domains";
 import { detectLogin, type LoginDetection, type LoginLinkKind } from "./login";
 import { isCalendarInvite, noticeKind } from "./notices";
 
-export const RULES_VERSION = 13;
+export const RULES_VERSION = 14;
 
 export type Importance = "high" | "normal" | "low";
 /** Built-in baseline categories; runtime splits may introduce additional slugs (`src/triage/splits.ts`). */
@@ -74,7 +74,7 @@ export interface Verdict {
 export interface KeyFact {
 	kind: "code" | "loginLink" | "tracking" | "order" | "total";
 	value: string;
-	/** Omitted for `sure` (default, wire-compatible); `"probable"` for copy-chip-only candidates. */
+	/** Older rows may contain speculative facts. Never surface those actions. */
 	confidence?: "probable";
 	/** Kind of login link when `kind === "loginLink"`. */
 	linkKind?: LoginLinkKind;
@@ -339,11 +339,11 @@ function softVerdict(category: BuiltinCategory, reason: string, importance: Impo
 // Every pattern is tightly bounded to prevent regex backtracking and false positives.
 const ACTION_PAYMENT_FAILED = new RegExp(
 	[
-		"\\b(?:payment|charge|card|billing|auto[-\\s]?pay|transaction)\\s+(?:has\\s+)?(?:failed|declined|was\\s+declined|was\\s+unsuccessful|unsuccessful|couldn['’]?t\\s+be\\s+processed|could\\s+not\\s+be\\s+processed|problem|issue)\\b",
+		"\\b(?:payment|renewal|charge|card|billing|auto[-\\s]?pay|transaction)\\s+(?:has\\s+)?(?:failed|declined|was\\s+declined|was\\s+unsuccessful|unsuccessful|couldn['’]?t\\s+be\\s+processed|could\\s+not\\s+be\\s+processed|problem|issue)\\b",
 		"\\b(?:couldn['’]?t|could\\s+not|unable\\s+to)\\s+(?:process|charge|collect)\\s+(?:your\\s+)?(?:payment|credit\\s+card|debit\\s+card|card|subscription)\\b",
 		"\\bproblem\\s+with\\s+your\\s+(?:payment|billing|card)\\b",
 		"\\b(?:credit\\s+card|debit\\s+card|card\\s+on\\s+file|payment\\s+method)\\s+(?:has\\s+)?(?:expired|expiring|declined|failed)\\b",
-		"\\b(?:update|fix)\\s+your\\s+(?:payment|billing)\\s+(?:method|details|information|info|card)\\b",
+		"\\b(?:must|need to|required to|action required:)\\s+(?:update|fix)\\s+your\\s+(?:payment|billing)\\s+(?:method|details|information|info|card)\\b",
 		"\\b(?:past\\s+due|payment\\s+(?:is\\s+)?overdue|unpaid\\s+(?:balance|invoice))\\b",
 		"\\b(?:subscription|account|service|membership)\\s+(?:is\\s+on\\s+hold|will\\s+be\\s+(?:paused|suspended|canceled|cancelled)|has\\s+been\\s+(?:paused|suspended))\\b",
 	].join("|"),
@@ -787,7 +787,7 @@ function classifyBase(input: RuleInput): { verdict: Verdict; soft: boolean } {
 /** Runs the rules and reports whether the verdict came from a soft rule (eligible for model override). */
 export function classifyDetailed(input: RuleInput): { verdict: Verdict; soft: boolean } {
 	// 1. Sure login code/link runs ABOVE mute and sender-category overrides (blocked mail already
-	//    went to Junk before triage). Probable logins continue down the ladder with a copy chip.
+	//    went to Junk before triage). Uncertain mail keeps its usual placement and has no login actions.
 	if (input.authFrom) {
 		const login = input.login ?? detectLogin(input.parsed, { authFrom: input.authFrom });
 		if (login.tier === "sure") {
@@ -798,7 +798,9 @@ export function classifyDetailed(input: RuleInput): { verdict: Verdict; soft: bo
 					reason: isCodeMatch ? "sign-in code" : "sign-in link",
 					category: "code",
 					rollupKey: null,
-					...(login.primaryKind ? { loginKind: login.primaryKind } : {}),
+					...(login.primaryKind
+						? { loginKind: login.code?.purpose === "reset" ? "reset" : login.primaryKind }
+						: {}),
 				},
 				soft: false,
 			};
@@ -851,21 +853,14 @@ export function keyFacts(
 			out.push({ kind, value: v, ...extra });
 	};
 	const det = login ?? detectLogin(parsed, { authFrom });
-	if (det.code && det.code.tier !== "none") {
-		add(
-			"code",
-			det.code.code,
-			det.code.tier === "probable" ? { confidence: "probable" } : undefined,
-		);
-	}
+	if (det.code?.tier === "sure") add("code", det.code.code);
 	// A link is kept whole (cleanLink() caps it at 1024 characters); a cut link is useless.
 	for (const l of det.links) {
-		if (l.tier === "none") continue;
+		if (l.tier !== "sure" || l.kind === "subscribe") continue;
 		if (out.length < MAX_FACTS && !out.some((f) => f.value === l.url))
 			out.push({
 				kind: "loginLink",
 				value: l.url,
-				...(l.tier === "probable" ? { confidence: "probable" as const } : {}),
 				...(l.kind !== "signIn" ? { linkKind: l.kind } : {}),
 			});
 	}

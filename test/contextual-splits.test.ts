@@ -973,7 +973,7 @@ describe("Contextual splits & runtime configuration", () => {
 					},
 				],
 				parsedPortco,
-				{ category: "admin", importance: "normal", facts: [] },
+				{ category: "admin", importance: "normal", sensitive: false, facts: [] },
 				"alex@second.test",
 				["alex@second.test"],
 				splits,

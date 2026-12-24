@@ -961,6 +961,22 @@ CREATE TABLE household_activity(seq INTEGER PRIMARY KEY, actor TEXT, at INTEGER 
 		sender TEXT PRIMARY KEY,
 		sent_at INTEGER NOT NULL
 	) STRICT;`,
+	// Keep presentation, sensitivity and the owner's correction independent of inbox placement.
+	`ALTER TABLE triage ADD COLUMN cards TEXT NOT NULL DEFAULT '[]';
+	ALTER TABLE triage ADD COLUMN sensitive INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE triage ADD COLUMN auth_dismissed INTEGER NOT NULL DEFAULT 0;
+	CREATE INDEX dismissed_template ON triage_signal(value, at) WHERE kind='not_a_code';
+	-- Legacy feedback names only the message. Keep the last explicit owner/device
+	-- decision without deriving a sender template or treating use as a correction.
+	UPDATE triage SET auth_dismissed=1, sensitive=1 WHERE email_id IN (
+		SELECT d.email_id FROM triage_signal d
+		WHERE d.kind='not_a_code' AND (d.actor='owner' OR d.actor LIKE 'device:%')
+		AND NOT EXISTS (
+			SELECT 1 FROM triage_signal p WHERE p.email_id=d.email_id AND p.kind='is_a_code'
+			AND (p.actor='owner' OR p.actor LIKE 'device:%')
+			AND (p.at, p.rowid) > (d.at, d.rowid)
+		)
+	);`,
 ];
 
 /** Applies pending migrations inside one transaction. Returns the new version. */

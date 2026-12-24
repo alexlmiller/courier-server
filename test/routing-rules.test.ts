@@ -158,6 +158,7 @@ describe("server.routingRules validation & matching", () => {
 				contact: false,
 				override: null,
 			}),
+			sensitive: false,
 			facts: [],
 		};
 		expect(
@@ -173,6 +174,7 @@ describe("server.routingRules validation & matching", () => {
 		const tLogin = {
 			category: "code" as const,
 			importance: "high" as const,
+			sensitive: true,
 			facts: [{ kind: "loginLink" as const, value: "https://letters.example/sign-in?token=abc" }],
 		};
 		expect(
@@ -190,7 +192,7 @@ describe("server.routingRules validation & matching", () => {
 			matchRoutingRule(
 				READWISE_RULES,
 				subLoginSubjOnly.parsed,
-				{ category: "newsletter", importance: "low", facts: [] },
+				{ category: "newsletter", importance: "low", sensitive: false, facts: [] },
 				"alex@household.test",
 				OWN,
 			),
@@ -209,6 +211,7 @@ describe("server.routingRules validation & matching", () => {
 				contact: false,
 				override: null,
 			}),
+			sensitive: false,
 			facts: [],
 		};
 		expect(
@@ -225,7 +228,7 @@ describe("server.routingRules validation & matching", () => {
 			matchRoutingRule(
 				READWISE_RULES,
 				axiosHuman.parsed,
-				{ category: "person", importance: "normal", facts: [] },
+				{ category: "person", importance: "normal", sensitive: false, facts: [] },
 				"alex@household.test",
 				OWN,
 			),
@@ -245,6 +248,7 @@ describe("server.routingRules validation & matching", () => {
 				contact: false,
 				override: null,
 			}),
+			sensitive: false,
 			facts: [],
 		};
 		expect(
@@ -261,7 +265,7 @@ describe("server.routingRules validation & matching", () => {
 			matchRoutingRule(
 				READWISE_RULES,
 				aliasNews.parsed,
-				{ category: "other", importance: "normal", facts: [] },
+				{ category: "other", importance: "normal", sensitive: false, facts: [] },
 				"news@household.test",
 				OWN,
 			)?.id,
@@ -276,7 +280,7 @@ describe("server.routingRules validation & matching", () => {
 			matchRoutingRule(
 				READWISE_RULES,
 				aliasConfirm.parsed,
-				{ category: "other", importance: "normal", facts: [] },
+				{ category: "other", importance: "normal", sensitive: false, facts: [] },
 				"news@household.test",
 				OWN,
 			),
@@ -293,7 +297,7 @@ describe("server.routingRules validation & matching", () => {
 			matchRoutingRule(
 				READWISE_RULES,
 				looped.parsed,
-				{ category: "newsletter", importance: "low", facts: [] },
+				{ category: "newsletter", importance: "low", sensitive: false, facts: [] },
 				"alex@household.test",
 				OWN,
 			),

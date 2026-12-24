@@ -340,7 +340,7 @@ describe("P2: APNs", () => {
 			const out = await runAlert(
 				store,
 				cfg,
-				{ emailId, kind: "code" },
+				{ emailId, kind: "other" },
 				fetcher as unknown as typeof fetch,
 			);
 			expect(out).toEqual({ sent: 2, removed: 0, failed: 1 });

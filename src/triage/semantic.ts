@@ -167,11 +167,12 @@ export function isEmbeddingEligible(
 	if (noticeKind(parsed) === "document signing")
 		return { eligible: false, reason: "document signing" };
 
-	const tr = store.one<{ category: string; facts: string }>(
-		"SELECT category, facts FROM triage WHERE email_id = ?",
+	const tr = store.one<{ category: string; facts: string; sensitive: number }>(
+		"SELECT category, facts, sensitive FROM triage WHERE email_id = ?",
 		emailId,
 	);
 	if (tr?.category === "code") return { eligible: false, reason: "code category" };
+	if (tr?.sensitive) return { eligible: false, reason: "sensitive message" };
 	if (tr?.facts) {
 		try {
 			const facts = JSON.parse(tr.facts) as { kind?: string }[];

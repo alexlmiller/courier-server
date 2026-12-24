@@ -9,9 +9,12 @@ import type { MailContext } from "../jmap/mail";
 import { mailboxByRole } from "../jmap/mail";
 import { deleteObject, findObjects, type TypeDef, utcDate, writeObject } from "../jmap/objects";
 import type { Args, SetError } from "../jmap/protocol";
+import type { ParsedEmail } from "../mailcore";
 import { SENDER_CATEGORY_KEY, senderCategorySetting } from "../push/policy";
 import { newId } from "../util/ids";
 import { enableImportedContext, inboxCandidate, queueInboxTriage } from "./inbox";
+import { runTriage } from "./index";
+import { loginTemplate } from "./login";
 import { type Category, type Importance, type KeyFact, RULES_VERSION } from "./rules";
 import {
 	activeSplits,
@@ -20,6 +23,7 @@ import {
 	groupsForCategory,
 	isAllowedCategory,
 } from "./splits";
+import type { MessageCard } from "./treatment";
 
 export const SIGNAL_KEEP_MS = 365 * 86_400_000;
 export const IGNORED_AFTER_MS = 7 * 86_400_000;
@@ -595,12 +599,14 @@ export function expireLoginEmail(
 		)
 	)
 		return false;
-	const tr = store.one<{ importance: Importance; category: string }>(
-		"SELECT importance, category FROM triage WHERE email_id = ?",
+	const tr = store.one<{ importance: Importance; category: string; cards: string }>(
+		"SELECT importance, category, cards FROM triage WHERE email_id = ?",
 		emailId,
 	);
-	// A correction or rules upgrade can invalidate a pending expiry.
-	if (source === "timeout" && tr?.category !== "code") return false;
+	// A correction or a stale client must not mark unrelated mail read.
+	if (tr?.category !== "code") return false;
+	const card = (JSON.parse(tr.cards) as MessageCard[]).find((c) => c.kind === "authentication");
+	if (!card || (source === "timeout" && card.purpose === "reset")) return false;
 	let changed = false;
 	const hadImportant = !!store.one(
 		"SELECT 1 AS x FROM email_keyword WHERE email_id = ? AND keyword = ?",
@@ -715,40 +721,81 @@ export const TRIAGE_CORRECTION: TypeDef = {
 			return;
 		}
 		if (kind === "not-a-code") {
+			const row = store.one<{
+				parsed: string;
+				facts: string;
+				cards: string;
+				category: string;
+				importance: Importance;
+				rcpt_to: string | null;
+			}>(
+				`SELECT e.parsed,t.facts,t.cards,t.category,t.importance,r.rcpt_to FROM email e
+				JOIN triage t ON t.email_id=e.id LEFT JOIN receipt r ON r.id=e.receipt_id WHERE e.id=?`,
+				emailId,
+			);
+			if (!row) return;
+			const parsed = JSON.parse(row.parsed) as ParsedEmail;
+			const facts = JSON.parse(row.facts) as KeyFact[];
+			const kept = facts.filter((f) => f.kind !== "code" && f.kind !== "loginLink");
+			if (kept.length === facts.length) return;
+			const cards = (JSON.parse(row.cards) as MessageCard[]).filter(
+				(c) => c.kind !== "authentication",
+			);
 			if (!isAgentActor(store.actor)) {
 				store.run(
-					"INSERT INTO triage_signal (email_id, kind, at, actor, value) VALUES (?, 'not_a_code', ?, ?, NULL)",
+					"INSERT INTO triage_signal (email_id, kind, at, actor, value) VALUES (?, 'not_a_code', ?, ?, ?)",
 					emailId,
 					now,
 					store.actor,
+					loginTemplate(parsed),
 				);
 			}
-			const existingRow = store.one<{ facts: string; rules_version: number }>(
-				"SELECT facts, rules_version FROM triage WHERE email_id = ?",
+			// Re-run local placement from the retained preview only. Keep unrelated facts,
+			// existing non-login placement and manual priority. No routing or replay of delivery.
+			store.run(
+				"UPDATE triage SET auth_dismissed=1, sensitive=1, facts=?, cards=? WHERE email_id=?",
+				JSON.stringify(kept),
+				JSON.stringify(cards),
 				emailId,
 			);
-			const nextCat: Category = category ?? "other";
-			const nextImp: Importance = importance ?? defaultImportance(nextCat, store);
-			let cleanedFacts: KeyFact[] = [];
-			if (existingRow?.facts) {
-				try {
-					const parsed = JSON.parse(existingRow.facts) as KeyFact[];
-					if (Array.isArray(parsed))
-						cleanedFacts = parsed.filter((f) => f.kind !== "code" && f.kind !== "loginLink");
-				} catch {
-					// Ignore corrupt facts JSON.
-				}
-			}
-			if (existingRow) {
+			const fallback =
+				row.category === "code"
+					? runTriage(
+							store,
+							{ ...parsed, searchText: parsed.preview },
+							ctx.allowedSenders ?? [],
+							[],
+							row.rcpt_to ? [row.rcpt_to] : [],
+							ctx.domain,
+							emailId,
+						)
+					: row;
+			const nextCat = category ?? fallback.category;
+			const pin = store.one<{ corrected: string }>(
+				"SELECT corrected FROM triage_correction WHERE email_id=? AND corrected IN ('important','not-important') ORDER BY id DESC LIMIT 1",
+				emailId,
+			);
+			const nextImp = pin
+				? pin.corrected === "important"
+					? "high"
+					: "normal"
+				: (importance ?? fallback.importance);
+			if (row.category === "code" || category || importance) {
 				store.run(
-					"UPDATE triage SET importance = ?, category = ?, reason = 'corrected', facts = ?, model_version = NULL, model_prob = NULL, rollup_id = NULL, ai_model = NULL, ai_confidence = NULL WHERE email_id = ?",
+					"UPDATE triage SET importance=?, category=?, reason='corrected', model_version=NULL, model_prob=NULL, rollup_id=NULL, ai_model=NULL, ai_confidence=NULL WHERE email_id=?",
 					nextImp,
 					nextCat,
-					JSON.stringify(cleanedFacts),
 					emailId,
 				);
+				if (nextImp === "high")
+					store.run(
+						"INSERT OR IGNORE INTO email_keyword (email_id,keyword) VALUES (?,?)",
+						emailId,
+						IMPORTANT,
+					);
+				else
+					store.run("DELETE FROM email_keyword WHERE email_id=? AND keyword=?", emailId, IMPORTANT);
 			}
-			store.run("DELETE FROM email_keyword WHERE email_id = ? AND keyword = ?", emailId, IMPORTANT);
 			store.change("Email", emailId, "u");
 			return;
 		}

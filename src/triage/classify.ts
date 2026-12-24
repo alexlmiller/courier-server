@@ -544,7 +544,7 @@ export async function classifyEmailContextually(
 	const hasCode =
 		stage0Category === "code" || facts.some((f) => f.kind === "code" || f.kind === "loginLink");
 
-	// Only confirmed logins pin the category. A probable chip still allows local rules.
+	// Only confirmed logins pin the category. Legacy guesses still block hosted processing.
 	if (stage0Category === "code") {
 		return {
 			category: stage0Category,

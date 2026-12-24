@@ -12,6 +12,7 @@ import { deleteObject } from "../jmap/objects";
 import { isJunk, ownAddresses } from "../jmap/spam";
 import { icalExpand } from "../mailcore";
 import type { KeyFact } from "../triage/rules";
+import { visibleFacts } from "../triage/treatment";
 import type { ApnsConfig, ApnsTarget } from "./apns";
 import { deliver, relayConfig } from "./envelope";
 import { cleanLink } from "./links";
@@ -122,20 +123,22 @@ function spaceCode(code: string): string {
 	return `${code.slice(0, mid)} ${code.slice(mid)}`;
 }
 
-function readSureFacts(keyFactsJson: string | null): {
+function readSureFacts(
+	keyFactsJson: string | null,
+	cards: string | null,
+): {
 	code: string | null;
 	link: string | null;
 	linkKind: KeyFact["linkKind"];
 } {
-	if (!keyFactsJson) return { code: null, link: null, linkKind: undefined };
+	if (!keyFactsJson || !cards) return { code: null, link: null, linkKind: undefined };
 	try {
 		const facts = JSON.parse(keyFactsJson) as KeyFact[];
 		if (!Array.isArray(facts)) return { code: null, link: null, linkKind: undefined };
 		let code: string | null = null;
 		let link: string | null = null;
 		let linkKind: KeyFact["linkKind"];
-		for (const f of facts) {
-			if (f.confidence === "probable") continue;
+		for (const f of visibleFacts(facts, JSON.parse(cards))) {
 			if (!code && f.kind === "code" && typeof f.value === "string") {
 				const norm = normalizeCode(f.value);
 				if (norm) code = norm;
@@ -161,11 +164,6 @@ function linkHost(url: string | null): string | null {
 	} catch {
 		return null;
 	}
-}
-
-function emailBody(subject: string, preview: string): string {
-	if (!preview || preview.toLowerCase() === subject.toLowerCase()) return subject;
-	return `${subject}\n${preview}`;
 }
 
 /** An invitation's event, read from the calendar copy the iMIP job applied. */
@@ -566,9 +564,10 @@ export function alertPayload(
 		preview: string;
 		parsed: string;
 		facts: string | null;
+		cards: string | null;
 		reply_ask: string | null;
 	}>(
-		`SELECT e.thread_id, e.subject, e.from_addr, e.preview, e.parsed, t.facts, t.reply_ask
+		`SELECT e.thread_id, e.subject, e.from_addr, e.preview, e.parsed, t.facts, t.reply_ask, t.cards
 		 FROM email e LEFT JOIN triage t ON t.email_id = e.id
 		 WHERE e.id = ?`,
 		emailId,
@@ -585,23 +584,18 @@ export function alertPayload(
 	const rawSubject = compact(row.subject, MAX_SUBJECT);
 	const subject = rawSubject || "(no subject)";
 	const preview = compact(row.preview, MAX_PREVIEW);
-	const { code, link, linkKind } = readSureFacts(row.facts);
+	const { code, link, linkKind } = readSureFacts(row.facts, signIn ? row.cards : null);
+	// A pending alert can outlive a correction or a re-sort.
+	if ((kind === "code" && !code) || (kind === "link" && !link)) return null;
 	const invite = kind === "invite" ? inviteInfo(store, emailId) : null;
 
 	const alert: { title: string; subtitle?: string; body: string } = (() => {
-		if (kind === "code") {
-			if (code)
-				return {
-					title: spaceCode(code),
-					subtitle: sender ? `${sender} · sign-in code` : "Sign-in code",
-					body: subject,
-				};
+		if (kind === "code" && code)
 			return {
-				title: sender || "Sign-in code",
-				subtitle: "Sign-in code",
-				body: emailBody(subject, preview),
+				title: spaceCode(code),
+				subtitle: sender ? `${sender} · sign-in code` : "Sign-in code",
+				body: subject,
 			};
-		}
 		if (kind === "link") {
 			const service = sender || linkHost(link) || "your account";
 			const title =

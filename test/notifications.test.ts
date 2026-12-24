@@ -158,6 +158,13 @@ describe("alert levels", () => {
 			};
 			expect(await count("other")).toBe(1);
 			expect(await count("contact")).toBe(2);
+			expect(await count("link")).toBe(0);
+			store.run(
+				`INSERT INTO triage (email_id, importance, reason, category, facts, rules_version, cards)
+				 VALUES ('e1', 'high', 'login', 'code', ?, 7, ?)`,
+				JSON.stringify([{ kind: "loginLink", value: "https://example.com/login?t=xyz" }]),
+				JSON.stringify([{ kind: "authentication", purpose: "signIn", actions: ["openLink"] }]),
+			);
 			expect(await count("link")).toBe(3);
 			expect(sent[0]?.body.aps).toMatchObject({
 				category: "SIGN_IN_LINK",
@@ -216,10 +223,15 @@ describe("alert levels", () => {
 				);
 				if (keyFacts) {
 					store.run(
-						`INSERT INTO triage (email_id, importance, reason, category, facts, rules_version)
-						 VALUES (?, 'high', 'login', 'code', ?, 7)`,
+						`INSERT INTO triage (email_id, importance, reason, category, facts, rules_version, cards)
+						 VALUES (?, 'high', 'login', 'code', ?, 7, ?)`,
 						emailId,
 						JSON.stringify(keyFacts),
+						JSON.stringify([
+							emailId === "e-code"
+								? { kind: "authentication", purpose: "signIn", actions: ["copyCode"] }
+								: { kind: "authentication", purpose: "reset", actions: ["openLink"] },
+						]),
 					);
 				}
 			};
