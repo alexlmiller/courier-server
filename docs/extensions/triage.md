@@ -47,7 +47,8 @@ ingested before triage existed.
 | `reason` | `String` | Short, naming the rule that fired, such as `known contact`, `GitHub: review requested`, `alert resolved`, `pitch address` |
 | `category` | `String` | Built-in or custom category slug. The visible Other split includes unclaimed mail of any category. |
 | `rollupKey` | `String\|null` | Emails with the same key belong together: `github:<owner>/<repo>#<n>`, `grafana:<alert name>` |
-| `keyFacts` | `KeyFact[]` | `{kind, value, confidence?, linkKind?}`, kind `code`, `loginLink`, `tracking`, `order` or `total`. `confidence` is omitted for `sure` and `"probable"` for copy-chip-only candidates; `linkKind` is `"verify"`, `"reset"`, or `"subscribe"` (omitted for `"signIn"`). At most 10. Values are at most 64 characters, except `loginLink`, a whole https URL of at most 1,024 |
+| `keyFacts` | `KeyFact[]` | Up to ten `{kind, value, linkKind?}` objects. Kinds are `code`, `loginLink`, `tracking`, `order` and `total`. Values are at most 64 characters except for whole HTTPS links of up to 1,024 characters. Link kind defaults to `signIn`. |
+| `cards` | `MessageCard[]` | Ordered [reader cards](#reader-cards). An empty array means no special display. Older servers may omit the field. |
 | `messageType` | `String` | Optional structured notice type for general split grouping (e.g. `review_requested`, `ci_run`, `alert_firing`, `alert_resolved`) |
 | `subjectKey` | `String` | Optional grouping subject key (e.g. `owner/repo#12`, alert name) |
 | `state` | `String` | Optional lifecycle state (`open`, `merged`, `closed`, `failing`, `cancelled`, `firing`, `resolved`) |
@@ -77,16 +78,10 @@ First match wins. All sender-based rules and all key facts need a `From` that pa
 (`authResult`, [facts](facts.md)). Every pattern is bounded, and mailcore caps the subject at 2,048
 bytes.
 
-1. **Login detection (`Sure`):** runs above Mute (`quiet`) and applies to all
-   senders (including dev tools; blocked senders already go to Junk before triage). Contextual
-   per-candidate scoring (`src/triage/login.ts`) over the subject and first 8 KB of stripped body
-   (quoted replies/footers removed) requires DMARC pass for `Sure` codes (including one-time passwords and password reset codes) and DMARC pass +
-   sender-org or known-IdP domain alignment for `Sure` links. `subscribe` confirmation links cap at
-   `Probable` (chip only). `Sure` codes/sign-in/verify links auto-expire out of Important after 1
-   hour or when `TriageCorrection` `kind: "code-used"` is recorded (password `reset` emails do not
-   auto-mark-read on timeout; expired login mail never triggers newsletter auto-routing). `Probable`
-   candidates continue down the ladder carrying a `confidence: "probable"` chip and are vetoed from
-   Workers AI embeddings.
+1. An authenticated [account challenge](#sign-in-links) takes precedence over mute and
+   sender categories. Only confirmed actions can issue a login push. The server clears
+   Important and marks the message read on use or after an hour. Password resets have
+   no timeout. An explicit Important pin takes precedence.
 2. Sender override `quiet` in `alerts.senderOverrides`: `low` (`other`). Sender override `alert`
    raises importance to `high` while keeping the `category` and `rollupKey` from the rules below.
 3. **Sender category:** authenticated sender matching `triage.senderCategory` (exact address beats
@@ -142,17 +137,35 @@ that isn't the owner, isn't bulk, isn't a role/no-reply address or muted, and is
 or sign-in link, and its own text (above the quote and signature, with URLs removed) has a question
 or a request. The first question wins, else the first request.
 
+### Reader cards
+
+Use `category`, `rollupKey` and `importance` for organization. Render each recognized card
+from its referenced data. Ignore unknown kinds and actions. Missing or ambiguous data
+disables that action. Cards never grant access or carry executable instructions.
+
+| `kind` | Fields | Data and behavior |
+| --- | --- | --- |
+| `authentication` | `purpose` is `signIn`, `verify` or `reset`. `actions` lists `copyCode` or `openLink` or both | Use the corresponding `code` and `loginLink` facts only on explicit user action. Show the destination host. Ignore legacy probable facts. |
+| `calendar` | None | Request [`calendarEvent`](facts.md) with the facts capability. Only the calendar processor determines whether an update was applied. A missing result is unconfirmed. |
+| `purchase` | `fields` lists any of `order`, `total`, `tracking` | Display matching facts. |
+
+The server builds cards in `src/triage/treatment.ts` at delivery, import and re-sort.
+A calendar part takes precedence over login actions. Purchase fields can coexist with
+other cards. Privacy restrictions are stored independently of visible cards and split changes.
+Existing rows with no cards withhold credential facts until reprocessed. An upgrade
+re-sorts the Inbox. Archived mail may still have the old classification.
+
 ### Sign-in links
 
-Delivery, import and re-sort use the same detector. It scores HTTPS links using the
-subject, link text, path and surrounding instructions. A token in a URL, a generic
-“Continue” button or a number alone is insufficient. Courier never opens links in mail.
-Calendar invitations and conference dial-in instructions produce no sign-in code or link.
+Require an account challenge bound to one distinct code or one token-bearing HTTPS
+link per action. The target must be the authenticated sender domain or a subdomain.
+Courier never fetches links to test them. Generic sign-in navigation, account number
+fragments, alternate document access, conference details and completed sign-in notices
+do not qualify. Security alerts can independently be Important. An optional payment
+update link in a reminder does not establish a failed payment.
 
-Document signing and completed sign-ins default to Other. Recovery links and alternate
-signing codes in these notices create no login action. Signing envelopes stay local.
-Explicit security warnings can
-still be Important. [Sorting rules](#sorting-rules) can direct notices to another split.
+Ambiguous credentials get no action or timer. The broader privacy check still blocks
+hosted inference and automatic routing, including after a dismissal.
 
 ## Type: ReplyOwed
 
@@ -199,10 +212,14 @@ Agent corrections do not get this protection.
 | `importance` | `String\|null` | no | yes | `high`, `normal` or `low` |
 | `trainCategory` | `Boolean` | no | yes | Default false. Requires the [train grant](#agent-triage), a category and no kind |
 | `scope` | `String` | no | yes | `email` (default) or `sender`. `sender` writes `triage.senderCategory` and clears matching pending suggestions |
-| `kind` | `String\|null` | no | yes | Optional `unsubscribed` |
+| `kind` | `String\|null` | no | yes | `unsubscribed`, `code-used`, `not-a-code` or `is-a-code` |
 | `createdAt` | `UTCDate` | yes | yes | |
 
-At least one of `category`, `importance`, or `kind: "unsubscribed"` is required.
+Supply at least one of `category`, `importance` or `kind`. For a mistaken credential,
+create `{emailId, kind: "not-a-code"}`. It removes login actions across re-sorts and
+preserves other facts. An owner or device dismissal also suppresses the same normalized
+subject and preview template from that authenticated address for up to 90 days.
+`code-used` records use. Neither use nor `is-a-code` authorizes future shortcuts.
 
 ## Type: TriageSuggestion
 

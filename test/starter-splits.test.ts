@@ -291,7 +291,7 @@ describe("Starter inbox", () => {
 			matchRoutingRule(
 				[route],
 				context("Sale").parsed,
-				{ category: "marketing", importance: "low", facts: [] },
+				{ category: "marketing", importance: "low", sensitive: false, facts: [] },
 				receiver,
 				[receiver],
 				splits,

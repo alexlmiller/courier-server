@@ -208,6 +208,7 @@ export async function message(client: Client, emailId: string): Promise<Email> {
 		ids: [emailId],
 		properties: [
 			...summaryProperties(client),
+			...(client.has("facts") ? ["calendarEvent"] : []),
 			"cc",
 			"bcc",
 			"replyTo",
@@ -234,6 +235,7 @@ export async function message(client: Client, emailId: string): Promise<Email> {
 // A successful method response can still contain per-object failures. Never report
 // a partial move as complete or blindly repeat a create.
 interface Changes {
+	created?: Record<string, { id: string }>;
 	notUpdated?: Record<string, { type: string }>;
 	notCreated?: Record<string, { type: string }>;
 	notDestroyed?: Record<string, { type: string }>;
@@ -245,6 +247,16 @@ async function set(client: Client, method: string, args: Args) {
 		const first = Object.values(errors ?? {})[0];
 		if (first) throw new Error(`Could not save all changes (${first.type}). Refresh to check.`);
 	}
+	return result;
+}
+
+export async function dismissLogin(client: Client, emailId: string) {
+	if (client.readOnly || !client.has("triage")) throw new Error("Corrections are unavailable.");
+	const result = await set(client, "TriageCorrection/set", {
+		create: { correction: { emailId, scope: "email", kind: "not-a-code" } },
+	});
+	if (!result.created?.correction?.id)
+		throw new Error("Could not confirm correction. Refresh to check.");
 }
 
 async function update(client: Client, emails: Email[], patch: (email: Email) => Patch | undefined) {

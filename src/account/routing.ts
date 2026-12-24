@@ -11,6 +11,7 @@ import { type ParsedEmail, parseEmail, partBodyValue } from "../mailcore";
 import { isBulk, senderMatches } from "../push/policy";
 import type { TriageResult } from "../triage";
 import { inboxCandidate } from "../triage/inbox";
+import { detectLogin } from "../triage/login";
 import { noticeKind } from "../triage/notices";
 import { type Category, header, PURCHASE_STATUS } from "../triage/rules";
 import {
@@ -209,10 +210,11 @@ export function routingRules(store: Store): RoutingRule[] {
  */
 export function isProtectedFromAutoRouting(
 	parsed: Pick<ParsedEmail, "subject" | "preview" | "from">,
-	triage: Pick<TriageResult, "category" | "importance" | "facts">,
+	triage: Pick<TriageResult, "category" | "importance" | "facts" | "sensitive">,
 	splits?: readonly SplitDef[],
 ): boolean {
-	if (triage.category === "code" || triage.category === "transactional") return true;
+	if (triage.sensitive || triage.category === "code" || triage.category === "transactional")
+		return true;
 	if (triage.importance === "high") return true;
 	if (triage.facts.some((f) => f.kind === "code" || f.kind === "loginLink")) return true;
 	if (noticeKind(parsed) || AUTH_OR_LOGIN_SUBJECT.test(parsed.subject ?? "")) return true;
@@ -237,12 +239,19 @@ export function isProtectedFromAutoRouting(
 export function matchRoutingRule(
 	rules: readonly RoutingRule[],
 	parsed: ParsedEmail,
-	triage: Pick<TriageResult, "category" | "importance" | "facts">,
+	triage: Pick<TriageResult, "category" | "importance" | "facts" | "sensitive">,
 	rcptTo: string | null,
 	own: readonly string[],
 	splits?: readonly SplitDef[],
 ): RoutingRule | null {
-	if (!rules.length) return null;
+	// Credentials cannot be forwarded or disposed of even by a broad address-only rule.
+	if (
+		!rules.length ||
+		triage.sensitive ||
+		triage.category === "code" ||
+		triage.facts.some((f) => f.kind === "code" || f.kind === "loginLink")
+	)
+		return null;
 	// Loop guard: never re-route auto-forwarded mail.
 	if (header(parsed, "X-Courier-Auto-Forwarded")) return null;
 	if (header(parsed, "Auto-Submitted")?.toLowerCase() === "auto-forwarded") return null;
@@ -339,6 +348,8 @@ export async function runRouteForward(
 		return true;
 	}
 
+	// Also cover pending jobs created before the sensitive marker existed.
+	if (detectLogin(parsed, { authFrom: null, raw }).sensitive) return true;
 	const origFrom = parsed.from?.[0];
 	const displayName = cleanHeaderValue(origFrom?.name || origFrom?.email || "Newsletter");
 	const textId = parsed.textBody.find(
@@ -377,9 +388,10 @@ export async function runRouteForward(
 			category: Category | null;
 			importance: TriageResult["importance"] | null;
 			facts: string | null;
+			sensitive: number | null;
 			rcpt_to: string | null;
 		}>(
-			"SELECT t.category,t.importance,t.facts,r.rcpt_to FROM email e LEFT JOIN triage t ON t.email_id=e.id LEFT JOIN receipt r ON r.id=e.receipt_id WHERE e.id=?",
+			"SELECT t.category,t.importance,t.facts,t.sensitive,r.rcpt_to FROM email e LEFT JOIN triage t ON t.email_id=e.id LEFT JOIN receipt r ON r.id=e.receipt_id WHERE e.id=?",
 			payload.emailId,
 		);
 		if (!row || isJunk(store, payload.emailId) || !inboxCandidate(store, payload.emailId))
@@ -391,6 +403,7 @@ export async function runRouteForward(
 				category: row.category ?? "other",
 				importance: row.importance ?? "normal",
 				facts: JSON.parse(row.facts ?? "[]"),
+				sensitive: row.sensitive === 1,
 			},
 			row.rcpt_to,
 			own,
@@ -469,8 +482,10 @@ export function applyPostTriageNewsletterRouting(
 	if (triage.category !== "newsletter") return false;
 	if (isJunk(store, emailId)) return false;
 	if (!inboxCandidate(store, emailId)) return false;
-	const row = store.one<{ parsed: string; receipt_id: string | null }>(
-		"SELECT parsed, receipt_id FROM email WHERE id = ? AND receipt_id IS NOT NULL AND imported_by IS NULL AND duplicate_of IS NULL",
+	// Always re-read the policy at the point of use, including after a correction.
+	const row = store.one<{ parsed: string; receipt_id: string; sensitive: number }>(
+		`SELECT e.parsed, e.receipt_id, t.sensitive FROM email e JOIN triage t ON t.email_id=e.id
+		 WHERE e.id=? AND e.receipt_id IS NOT NULL AND e.imported_by IS NULL AND e.duplicate_of IS NULL`,
 		emailId,
 	);
 	if (!row) return false;
@@ -488,7 +503,7 @@ export function applyPostTriageNewsletterRouting(
 	const matchedRule = matchRoutingRule(
 		routingRules(store),
 		parsed,
-		triage,
+		{ ...triage, sensitive: row.sensitive !== 0 },
 		rcptTo,
 		own,
 		activeSplits(store),

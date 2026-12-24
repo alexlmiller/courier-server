@@ -146,7 +146,7 @@ describe("triage rules", () => {
 		).toMatchObject({ importance: "high", reason: "known contact", category: "person" });
 		expect(
 			classify(
-				input(["From: <a@bank.example>", "Subject: Your code is 552211"], "x", {
+				input(["From: <a@bank.example>", "Subject: Your login code is 552211"], "x", {
 					authFrom: "a@bank.example",
 				}),
 			),
@@ -154,7 +154,7 @@ describe("triage rules", () => {
 		// Sure login codes bypass mute; ordinary mail from a muted sender stays low.
 		expect(
 			classify(
-				input(["From: <a@bank.example>", "Subject: Your code is 552211"], "x", {
+				input(["From: <a@bank.example>", "Subject: Your login code is 552211"], "x", {
 					authFrom: "a@bank.example",
 					override: "quiet",
 				}),
@@ -588,6 +588,7 @@ describe("triage at ingest", () => {
 			category: "person",
 			rollupKey: null,
 			keyFacts: [{ kind: "total", value: "$10.00" }],
+			cards: [{ kind: "purchase", fields: ["total"] }],
 			replyAsk: "Could you send the Q4 numbers?",
 			rulesVersion: RULES_VERSION,
 		});
@@ -981,6 +982,8 @@ describe("triage at ingest", () => {
 					category: "transactional",
 					rollupKey: null,
 					facts: [],
+					cards: [],
+					sensitive: false,
 					replyAsk: null,
 					fromOwner: false,
 				});
@@ -1021,6 +1024,8 @@ describe("triage at ingest", () => {
 					category: "transactional",
 					rollupKey: null,
 					facts: [{ kind: "order", value: "A1234" }],
+					cards: [{ kind: "purchase", fields: ["order"] }],
+					sensitive: false,
 					replyAsk: null,
 					fromOwner: false,
 				});

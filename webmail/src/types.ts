@@ -47,13 +47,19 @@ export interface Email {
 	htmlBody?: { partId: string; type: string }[];
 	bodyValues?: Record<string, { value: string; isTruncated: boolean; isEncodingProblem: boolean }>;
 	duplicateOf?: string | null;
+	calendarEvent?: {
+		method: string | null;
+		applied: boolean;
+		detail: string | null;
+	} | null;
 	"header:List-Unsubscribe:asText"?: string | null;
 	"header:List-Unsubscribe-Post:asText"?: string | null;
 	triage?: {
 		importance: string;
 		category: string;
 		reason: string;
-		keyFacts: { kind: string; value: string }[];
+		keyFacts: { kind: string; value: string; confidence?: string; linkKind?: string }[];
+		cards?: { kind: string; purpose?: string; actions?: string[]; fields?: string[] }[];
 		replyAsk: string | null;
 	} | null;
 }

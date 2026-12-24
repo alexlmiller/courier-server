@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Contextual login code & magic-link scoring, 3-tier outcomes, DMARC/privacy guards,
+// Login code and magic-link detection, authentication and privacy guards,
 // mute bypass, 1h / on-use expiry, and structured messageType metadata.
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
@@ -30,7 +30,7 @@ function mimeBytes(headers: string[], body: string, contentType = "text/plain; c
 	return enc.encode(`${[...headers, `Content-Type: ${contentType}`, "", body].join("\r\n")}\r\n`);
 }
 
-describe("Contextual login code scoring", () => {
+describe("Login code detection", () => {
 	it("keeps calendar invites and dial-in credentials out of login actions and alerts", async () => {
 		const from = "host@meetings.example";
 		const headers = [
@@ -94,6 +94,7 @@ describe("Contextual login code scoring", () => {
 					links: [],
 					tier: "none",
 					primaryKind: null,
+					sensitive: true,
 				});
 				const t = runTriage(store, parsed, OWN, [], [], "", undefined, undefined, raw);
 				expect(t.category, label).not.toBe("code");
@@ -102,7 +103,7 @@ describe("Contextual login code scoring", () => {
 					label,
 				).toBe(false);
 				expect(alertReason(store, parsed), label).toBeNull();
-				expect(isProtectedFromAutoRouting(parsed, t), label).toBe(false);
+				expect(isProtectedFromAutoRouting(parsed, t), label).toBe(true);
 			}
 		});
 	});
@@ -298,13 +299,17 @@ describe("Contextual login code scoring", () => {
 		expect(detectLogin(parsed, { authFrom: "auth@bank.example" }).tier).toBe("sure");
 		// Unauthenticated (DMARC failed / missing) -> capped at Probable, never Sure
 		expect(detectLogin(parsed, { authFrom: null }).tier).toBe("probable");
-		// Misaligned domain -> capped at Probable
-		expect(detectLogin(parsed, { authFrom: "auth@evil.example" }).tier).toBe("probable");
+		// A mismatched domain may still carry a real credential.
+		expect(detectLogin(parsed, { authFrom: "auth@evil.example" })).toMatchObject({
+			tier: "none",
+			code: null,
+			sensitive: true,
+		});
 	});
 });
 
-describe("Contextual sign-in link scoring", () => {
-	it("detects magic links without a login word in the subject, caps subscribe at Probable, and blocks phish domains from Sure", () => {
+describe("Sign-in link detection", () => {
+	it("accepts focused magic links and rejects subscription or unrelated targets", () => {
 		const html = `<html><body><p>Click below to continue.</p><a href="https://app.linear.example/auth/callback?token=AbCdEfGhIjKlMnOpQrStUvWxYz0123456789">Sign in to Linear</a><p>This link expires in 15 minutes.</p></body></html>`;
 		const bytes = mimeBytes(
 			["From: <login@linear.example>", "Subject: Your link to Linear"],
@@ -315,7 +320,7 @@ describe("Contextual sign-in link scoring", () => {
 		expect(det.tier).toBe("sure");
 		expect(det.links[0]?.kind).toBe("signIn");
 
-		// Confirm subscription is always chip-only (Probable, never Sure).
+		// A subscription request has no login action.
 		const subHtml = `<html><body><a href="https://news.example.com/confirm?token=AbCdEfGhIjKlMnOpQrStUvWxYz0123456789">Confirm your subscription</a></body></html>`;
 		const subBytes = mimeBytes(
 			["From: <hello@news.example.com>", "Subject: Confirm your subscription"],
@@ -326,8 +331,7 @@ describe("Contextual sign-in link scoring", () => {
 			authFrom: "hello@news.example.com",
 			raw: subBytes,
 		});
-		expect(subDet.tier).toBe("probable");
-		expect(subDet.links[0]?.kind).toBe("subscribe");
+		expect(subDet).toMatchObject({ tier: "none", sensitive: true, links: [] });
 
 		// Unrelated link domain (potential phish) is never Sure.
 		const phishHtml = `<html><body><a href="https://evil-phish.example/login?token=AbCdEfGhIjKlMnOpQrStUvWxYz0123456789">Sign in to Bank</a><p>Expires in 10 minutes.</p></body></html>`;
@@ -340,9 +344,9 @@ describe("Contextual sign-in link scoring", () => {
 			authFrom: "auth@realbank.example",
 			raw: phishBytes,
 		});
-		expect(phishDet.tier).not.toBe("sure");
+		expect(phishDet).toMatchObject({ tier: "none", sensitive: true, links: [] });
 
-		// Known IdP (auth0.com) IS allowed for Sure.
+		// A matching tenant label alone does not delegate trust.
 		const idpHtml = `<html><body><a href="https://acme.auth0.com/login?token=AbCdEfGhIjKlMnOpQrStUvWxYz0123456789">Sign in to Acme</a><p>Expires in 10 minutes.</p></body></html>`;
 		const idpBytes = mimeBytes(
 			["From: <auth@acme.example>", "Subject: Sign in to Acme"],
@@ -353,12 +357,12 @@ describe("Contextual sign-in link scoring", () => {
 			authFrom: "auth@acme.example",
 			raw: idpBytes,
 		});
-		expect(idpDet.tier).toBe("sure");
+		expect(idpDet).toMatchObject({ tier: "none", sensitive: true, links: [] });
 	});
 });
 
 describe("Login expiry, feedback signals, and Workers AI privacy veto", () => {
-	it("clears Important + marks read on code-used / expiry without newsletter routing, and vetoes Probable logins from Workers AI", async () => {
+	it("expires login codes and protects tokenized subscriptions without creating a login action", async () => {
 		const stub = namedStub(env, "login-v2-do");
 		await stub.jmap(
 			{
@@ -410,50 +414,55 @@ describe("Login expiry, feedback signals, and Workers AI privacy veto", () => {
 				recordTriage(store, sureId, th, t, true, OWN);
 			});
 
-			// 2. Probable subscribe link -> stays sorted normally, carries probable fact, vetoed from Workers AI.
-			const probHtml = `<html><body><a href="https://news.example.com/confirm?token=AbCdEfGhIjKlMnOpQrStUvWxYz0123456789">Confirm your subscription</a></body></html>`;
-			const probBytes = mimeBytes(
+			// 2. Subscription link -> private, but no sign-in action or expiry.
+			const subscriptionHtml = `<html><body><a href="https://news.example.com/confirm?token=AbCdEfGhIjKlMnOpQrStUvWxYz0123456789">Confirm your subscription</a></body></html>`;
+			const subscriptionBytes = mimeBytes(
 				[
 					"Authentication-Results: mx.cloudflare.net; dmarc=pass header.from=news.example.com",
 					"From: <hello@news.example.com>",
 					"To: <alex@household.test>",
 					"Subject: Confirm your subscription",
 				],
-				probHtml,
+				subscriptionHtml,
 				"text/html; charset=utf-8",
 			);
-			const probParsed = parseEmail(probBytes);
-			let probId = "";
+			const subscriptionParsed = parseEmail(subscriptionBytes);
+			let subscriptionId = "";
 			store.tx(() => {
 				const t = runTriage(
 					store,
-					probParsed,
+					subscriptionParsed,
 					OWN,
 					[],
 					[],
 					"household.test",
 					undefined,
 					undefined,
-					probBytes,
+					subscriptionBytes,
 				);
-				probId = insertEmail(store, {
+				subscriptionId = insertEmail(store, {
 					blobId: "b-prob-1",
 					receiptId: "r-prob-1",
-					parsed: probParsed,
+					parsed: subscriptionParsed,
 					receivedAt: Date.now(),
 					mailboxIds: [inbox],
 					keywords: [],
 				});
-				const th = store.one<{ t: string }>("SELECT thread_id AS t FROM email WHERE id = ?", probId)
-					?.t as string;
-				recordTriage(store, probId, th, t, true, OWN);
+				const th = store.one<{ t: string }>(
+					"SELECT thread_id AS t FROM email WHERE id = ?",
+					subscriptionId,
+				)?.t as string;
+				recordTriage(store, subscriptionId, th, t, true, OWN);
 			});
 
-			const probEligible = isEmbeddingEligible(store, probId);
-			const probFacts = keyFacts(
-				probParsed,
+			const subscriptionEligible = isEmbeddingEligible(store, subscriptionId);
+			const subscriptionFacts = keyFacts(
+				subscriptionParsed,
 				"hello@news.example.com",
-				detectLogin(probParsed, { authFrom: "hello@news.example.com", raw: probBytes }),
+				detectLogin(subscriptionParsed, {
+					authFrom: "hello@news.example.com",
+					raw: subscriptionBytes,
+				}),
 			);
 
 			// Expire the Sure login email.
@@ -479,27 +488,31 @@ describe("Login expiry, feedback signals, and Workers AI privacy veto", () => {
 			);
 
 			// A stale expiry from an earlier classification must never mark ordinary mail read.
-			expect(store.tx(() => expireLoginEmail(store, probId, true))).toBe(false);
+			expect(store.tx(() => expireLoginEmail(store, subscriptionId, true))).toBe(false);
 			expect(
-				store.one("SELECT keyword FROM email_keyword WHERE email_id=? AND keyword='$seen'", probId),
+				store.one(
+					"SELECT keyword FROM email_keyword WHERE email_id=? AND keyword='$seen'",
+					subscriptionId,
+				),
 			).toBeUndefined();
 
-			// Explicit use of a Probable chip still marks it read.
-			expect(store.tx(() => expireLoginEmail(store, probId, true, "used"))).toBe(true);
+			// A stale client action also cannot mark the subscription read.
+			expect(store.tx(() => expireLoginEmail(store, subscriptionId, true, "used"))).toBe(false);
 			expect(
-				store.one("SELECT keyword FROM email_keyword WHERE email_id=? AND keyword='$seen'", probId),
-			).toBeDefined();
+				store.one(
+					"SELECT keyword FROM email_keyword WHERE email_id=? AND keyword='$seen'",
+					subscriptionId,
+				),
+			).toBeUndefined();
 
 			// Alert reason verifies Sure code bypasses mute.
 			const reason = alertReason(store, subParsed, { loginCode: true });
 
-			return { sureId, probEligible, probFacts, afterExpire, kws, inInbox, reason };
+			return { sureId, subscriptionEligible, subscriptionFacts, afterExpire, kws, inInbox, reason };
 		});
 
-		expect(result.probEligible.eligible).toBe(false);
-		expect(
-			result.probFacts.some((f) => f.kind === "loginLink" && f.confidence === "probable"),
-		).toBe(true);
+		expect(result.subscriptionEligible.eligible).toBe(false);
+		expect(result.subscriptionFacts.some((f) => f.kind === "loginLink")).toBe(false);
 		expect(result.afterExpire).toEqual({ importance: "normal", category: "code" });
 		expect(result.kws).toEqual(["$seen"]);
 		expect(result.inInbox).toBe(true);

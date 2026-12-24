@@ -23,6 +23,24 @@ The generated MIME and calendar module is included. To rebuild it, match
 [Cargo.lock](../mailcore/Cargo.lock), then run `scripts/build-mailcore.sh` and
 `(cd mailcore && cargo test --locked)`.
 
+## Offline login evaluation
+
+Use Node 24. Keep private inputs outside the checkout. The runner reads one JSON
+object per line from stdin and prints aggregate counts without storing mail.
+
+```sh
+node --experimental-transform-types tools/login-study/run.mjs < "$HOME/private/login.jsonl"
+node --test tools/login-study.test.mjs
+```
+
+Supply `rawBase64` (RFC 822 bytes) and `authFrom` (the verified address from delivery,
+or null). Optional `label` and `previous` each contain `{code: string | null, links: string[]}`.
+Label independently of previous predictions. Use `{code: null, links: []}` for a negative
+and omit `label` for coverage only. Include missed challenges and unrelated mail.
+Hold out newer messages and unfamiliar templates. Compare paired results by action
+type. A wrong value counts as both a miss and a false action. Null rates have no denominator.
+The replay runs without delivery effects or personal template corrections.
+
 ## Offline inbox evaluation
 
 For the [shipping filter](extensions/spam.md#hybrid-filter), run

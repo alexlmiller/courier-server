@@ -201,11 +201,17 @@ export function evaluateMarketingDigestEligibility(
 		category: string;
 		importance: string;
 		facts: string;
+		sensitive: number;
 		reply_ask: string | null;
-	}>("SELECT category, importance, facts, reply_ask FROM triage WHERE email_id = ?", emailId);
+	}>(
+		"SELECT category, importance, facts, sensitive, reply_ask FROM triage WHERE email_id = ?",
+		emailId,
+	);
 	if (tr?.category !== "marketing") {
 		return { eligible: false, reason: "not classified marketing", fallback };
 	}
+
+	if (tr.sensitive) return { eligible: false, reason: "sensitive message", fallback };
 
 	// 1. Receipt must exist so envelope recipients can be verified.
 	if (!row.receipt_id) return { eligible: false, reason: "no receipt", fallback };
@@ -388,7 +394,7 @@ export function buildMarketingInterestProfile(
 		 JOIN triage t ON t.email_id = s.email_id
 		 WHERE s.at >= ? AND ${ALLOWS_CONTEXT}
 		   AND (s.actor IS NULL OR s.actor NOT LIKE 'agent:%')
-		   AND t.category = 'marketing'
+		   AND t.category = 'marketing' AND t.sensitive = 0
 		   AND s.kind IN ('seen', 'flagged', 'snoozed', 'replied', 'trashed', 'archived', 'ignored')
 		 ORDER BY s.at DESC
 		 LIMIT 1000`,
@@ -465,6 +471,7 @@ export function buildMarketingInterestProfile(
 		 JOIN email e ON e.id = tc.email_id
 		 LEFT JOIN receipt r ON r.id=e.receipt_id
 		 WHERE tc.at >= ? AND ${ALLOWS_CONTEXT}
+		 AND NOT EXISTS (SELECT 1 FROM triage t WHERE t.email_id=tc.email_id AND t.sensitive=1)
 		   AND (tc.actor IS NULL OR tc.actor NOT LIKE 'agent:%')
 		 ORDER BY tc.at DESC
 		 LIMIT 300`,

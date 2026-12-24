@@ -751,7 +751,7 @@ summary {
 	gap: 10px;
 }
 .file,
-.code-row,
+.message-card,
 .delivery,
 .field {
 	display: flex;
@@ -759,7 +759,7 @@ summary {
 	gap: 10px;
 }
 .file,
-.code-row {
+.message-card {
 	max-width: 100%;
 	min-width: 0;
 	padding: 10px 14px;
@@ -775,12 +775,29 @@ summary {
 	color: var(--muted);
 	white-space: nowrap;
 }
-.code-row {
-	width: fit-content;
+.message-card {
+	flex-wrap: wrap;
+	gap: 6px 16px;
+	font-size: 14px;
 	background: var(--soft);
 	margin-top: 16px;
 }
-.code {
+.message-card button {
+	min-height: 36px;
+	max-width: 100%;
+	overflow-wrap: anywhere;
+}
+.message-card .dismiss-login {
+	color: var(--muted);
+	margin-left: auto;
+}
+.copy-code {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+.copy-code span:where(:first-child) {
+	color: var(--ink);
 	font-variant-numeric: tabular-nums;
 	letter-spacing: 0.15em;
 	font-size: 18px;

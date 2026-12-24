@@ -15,10 +15,11 @@ import {
 	parseEmail,
 	partBytes,
 } from "../mailcore";
+import { calendarPart } from "../triage/treatment";
 import { base64, newId } from "../util/ids";
 import { DavHandler, MAX_RESOURCE_BYTES } from "./handler";
 
-export const CALENDAR_TYPES = ["text/calendar", "application/ics"];
+export { CALENDAR_TYPES, calendarPart } from "../triage/treatment";
 
 type ItipRow = {
 	id: string;
@@ -177,12 +178,6 @@ function queueItip(
 			id,
 		);
 	});
-}
-
-/** The first calendar part of a message, if any. */
-export function calendarPart(parsed: ParsedEmail): number | null {
-	const part = parsed.parts.find((p) => CALENDAR_TYPES.includes(p.type.toLowerCase()));
-	return part ? part.partId : null;
 }
 
 /**

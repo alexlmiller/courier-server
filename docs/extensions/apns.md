@@ -161,12 +161,14 @@ alerts were turned off on the device.
   read, RSVP) on those categories.
 - `thread-id` is `codes` for kinds `code` and `link`, `calendar` for `invite`, else the thread id.
 
+A queued login alert requires the corresponding [card action](triage.md#reader-cards)
+and a single matching fact at dispatch. Dismissing the card cancels the pending alert.
+
 Text by kind (title / subtitle / body):
 
 | Kind | Title | Subtitle | Body |
 | --- | --- | --- | --- |
-| `code` with a sure code | The code, spaced (`482 913`) | `<sender> · sign-in code` | Subject |
-| `code` without one | Sender | `Sign-in code` | Subject and preview |
+| `code` | The code, spaced (`482 913`) | `<sender> · sign-in code` | Subject |
 | `link` | `Sign in to <sender>`, `Reset your <sender> password` or `Verify your <sender> email` | Link host | Subject |
 | `invite` | `<organizer> invited you` | Event title | `Overlaps <title>`, or `You're free` when every event that could overlap was compared; then the place |
 | other kinds | Sender | Subject | Why it alerted, then the preview |

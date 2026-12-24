@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { body } from "./body.js";
+import { body, suspiciousLink } from "./body.js";
+import { readerCards } from "./cards.js";
 import type { Client } from "./client.js";
 import {
 	addCollaborationNote,
 	addNote,
 	collaboration,
 	deleteNote,
+	dismissLogin,
 	message,
 	notes,
 	remindIfNoReply,
@@ -97,6 +99,73 @@ function manualUnsubscribeUrl(header: string | null | undefined): string | null 
 		if (raw && /^https:\/\//i.test(raw)) return raw;
 	}
 	return null;
+}
+
+function messageCards({ client, refresh }: Reader, email: Email) {
+	return readerCards(email).map((card) => {
+		const item = el("section", "message-card", el("strong", "", card.title));
+		if (card.kind !== "authentication") {
+			for (const detail of card.details) item.append(el("span", "", detail));
+			return item;
+		}
+		const { code, link } = card;
+		if (code) {
+			const copy = button(
+				"Copy code",
+				async () => {
+					try {
+						await navigator.clipboard.writeText(code);
+						notify("Code copied");
+					} catch {
+						notify("Could not copy the code.");
+					}
+				},
+				"copy-code text",
+				undefined,
+				code,
+			);
+			copy.append(el("span", "", "Copy"));
+			item.append(copy);
+		}
+		// Keep the credential out of DOM attributes and browser preload hints.
+		if (link) {
+			item.append(
+				button(
+					`Open ${link.host}`,
+					() => {
+						if (suspiciousLink(link, "") && !confirm(`Open ${link.host} in a new tab?`)) return;
+						window.open(link.href, "_blank", "noopener,noreferrer");
+					},
+					"text",
+				),
+			);
+		}
+		if (email.triage?.cards && !client.readOnly && client.has("triage")) {
+			const correction = button(
+				"Not a login",
+				async () => {
+					correction.disabled = true;
+					try {
+						await dismissLogin(client, email.id);
+					} catch (error) {
+						if (item.isConnected) {
+							correction.disabled = false;
+							report(error);
+						}
+						return;
+					}
+					// Switching inboxes or threads can detach this reader during the write.
+					if (!item.isConnected) return;
+					item.remove();
+					notify("Login card removed");
+					refresh();
+				},
+				"text dismiss-login",
+			);
+			item.append(correction);
+		}
+		return item;
+	});
 }
 
 function renderMessage(reader: Reader, email: Email, open: boolean) {
@@ -214,21 +283,7 @@ function renderMessage(reader: Reader, email: Email, open: boolean) {
 				);
 			}
 			content.replaceChildren(el("div", "details-line", details, controls));
-			for (const fact of full.triage?.keyFacts ?? []) {
-				if (fact.kind === "code") {
-					const copy = button(
-						"Copy code",
-						() =>
-							void navigator.clipboard
-								.writeText(fact.value)
-								.then(() => notify("Code copied"), report),
-						"code",
-						undefined,
-						fact.value,
-					);
-					content.append(el("div", "code-row", "Sign-in code", copy));
-				}
-			}
+			content.append(...messageCards(reader, full));
 			if (full.duplicateOf) content.append(el("p", "hint", "Possible duplicate delivery"));
 			content.append(body(full, reader.client), files(reader.client, full));
 			loaded = true;

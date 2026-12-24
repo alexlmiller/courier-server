@@ -275,6 +275,8 @@ export async function applyDeliveryEvent(
 						category: "transactional",
 						rollupKey: null,
 						facts: [],
+						cards: [],
+						sensitive: true,
 						replyAsk: null,
 						fromOwner: false,
 					},
