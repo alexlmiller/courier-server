@@ -787,6 +787,71 @@ summary {
 	max-width: 100%;
 	overflow-wrap: anywhere;
 }
+.message-card.order {
+	display: grid;
+	gap: 0;
+}
+.order-row {
+	display: flex;
+	gap: 12px;
+	align-items: center;
+	padding: 8px 0;
+	min-width: 0;
+	text-align: left;
+	width: 100%;
+}
+.order-row + .order-row,
+.order-history {
+	border-top: 1px solid var(--line);
+}
+.order-info {
+	flex: 1;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.order-info h2 {
+	margin: 0;
+	font-size: inherit;
+}
+.order-info :where(h2) span {
+	display: inline-block;
+	margin-left: 8px;
+	font-weight: 500;
+}
+.order-info code,
+.order-info .cut,
+.order-action small {
+	display: block;
+}
+.order-alert {
+	color: var(--danger);
+}
+.order-row time,
+.order-action small,
+.order-info code {
+	color: var(--muted);
+	font-size: 12px;
+}
+.order-row .order-action {
+	max-width: 40%;
+}
+.order-history {
+	min-width: 0;
+	padding-top: 8px;
+}
+.message-card .order-history summary {
+	cursor: pointer;
+	color: var(--accent);
+}
+.order-history button {
+	justify-content: space-between;
+	background: transparent;
+	color: inherit;
+	border-radius: 0;
+}
+.order-history button:where(:hover) {
+	color: var(--accent);
+}
 .message-card .dismiss-login {
 	color: var(--muted);
 	margin-left: auto;

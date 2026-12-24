@@ -56,6 +56,8 @@ export const JOURNALED = new Set([
 	"thread",
 	"thread_key",
 	"tombstone",
+	"order_evidence",
+	"order_tracking",
 	"triage",
 	"triage_correction",
 	"triage_review",

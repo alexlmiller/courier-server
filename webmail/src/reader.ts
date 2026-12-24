@@ -14,6 +14,7 @@ import {
 	unsubscribe,
 	updateNote,
 } from "./mail.js";
+import { orderView } from "./order.js";
 import { cancelSend, type Mode } from "./send.js";
 import type { Address, Email } from "./types.js";
 import { button, dateLabel, el, menu, notify, report } from "./ui.js";
@@ -42,6 +43,8 @@ interface Reader {
 	refresh: () => void;
 	write: (mode: Mode, email: Email) => void;
 	seen: (email: Email) => void;
+	openMessage: (emailId: string, threadId: string) => void;
+	matchOnly: boolean;
 }
 
 function addresses(email: Email) {
@@ -101,8 +104,9 @@ function manualUnsubscribeUrl(header: string | null | undefined): string | null 
 	return null;
 }
 
-function messageCards({ client, refresh }: Reader, email: Email) {
+function messageCards({ client, refresh, openMessage }: Reader, email: Email) {
 	return readerCards(email).map((card) => {
+		if (card.kind === "order") return orderView(card.order, email.id, openMessage);
 		const item = el("section", "message-card", el("strong", "", card.title));
 		if (card.kind !== "authentication") {
 			for (const detail of card.details) item.append(el("span", "", detail));
@@ -602,9 +606,10 @@ export function conversation(reader: Reader) {
 			renderMessage(
 				reader,
 				email,
-				email === emails.at(-1) ||
-					email.id === match.id ||
-					(recent.has(email) && !email.keywords.$seen && !email.duplicateOf),
+				email.id === match.id ||
+					(!reader.matchOnly &&
+						(email === emails.at(-1) ||
+							(recent.has(email) && !email.keywords.$seen && !email.duplicateOf))),
 			),
 		);
 	return result;

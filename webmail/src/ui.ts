@@ -17,6 +17,7 @@ export function el<K extends keyof HTMLElementTagNameMap>(
 }
 
 const paths = {
+	parcel: "M12 2 3 7v10l9 5 9-5V7l-9-5ZM3 7l9 5 9-5M12 12v10M7.5 4.5l9 5v4",
 	search: "M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0ZM15 15l5.5 5.5",
 	command: "M9 9H6a3 3 0 1 1 3-3v12a3 3 0 1 1-3-3h12a3 3 0 1 1-3 3V6a3 3 0 1 1 3 3H9",
 	compose: "m4 16 12-12a2.83 2.83 0 0 1 4 4L8 20H4zM14 6l4 4",

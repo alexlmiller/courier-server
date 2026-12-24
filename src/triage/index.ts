@@ -9,7 +9,7 @@ import { mailboxByRole } from "../jmap/mail";
 import { deleteObject, findObjects, type TypeDef, writeObject } from "../jmap/objects";
 import type { Args } from "../jmap/protocol";
 import type { ParsedEmail } from "../mailcore";
-import type { LoginAnchor } from "../push/links";
+import { type LoginAnchor, loginAnchors } from "../push/links";
 import {
 	ALERT_SENDERS_KEY,
 	DEV_SENDERS_KEY,
@@ -25,6 +25,8 @@ import { newId } from "../util/ids";
 import { detectLogin } from "./login";
 import { applyModel, extractFeatures } from "./model";
 import { noticeKind } from "./notices";
+import { extractOrder, type OrderEvidence } from "./order-extract";
+import { type OrderCache, orderProperty, saveOrder } from "./orders";
 import {
 	classifyDetailed,
 	type Importance,
@@ -155,6 +157,7 @@ export interface ShadowVerdict {
 }
 
 export interface TriageResult extends Verdict, MessageTreatment {
+	orderEvidence?: OrderEvidence | null;
 	facts: KeyFact[];
 	replyAsk: string | null;
 	/** The authenticated sender is one of the owner's addresses. */
@@ -263,7 +266,8 @@ export function runTriage(
 	const alertSender = authFrom ? listedSender(store, ALERT_SENDERS_KEY, authFrom) : false;
 	const rawSenderCat = authFrom ? senderCategorySetting(store, authFrom) : null;
 	const suppressed = dismissedLogin(store, parsed, authFrom, emailId);
-	const login = detectLogin(parsed, { authFrom, raw, anchors, suppressed });
+	const links = raw ? loginAnchors(raw, parsed) : anchors;
+	const login = detectLogin(parsed, { authFrom, anchors: links, suppressed });
 	const input = {
 		parsed,
 		authFrom,
@@ -404,6 +408,14 @@ export function runTriage(
 
 	const facts = keyFacts(parsed, authFrom, login);
 	const treatment = messageTreatment(parsed, login, facts);
+	const orderEvidence =
+		store.policy.shared ||
+		!authFrom ||
+		treatment.sensitive ||
+		treatment.cards.some((c) => c.kind === "calendar") ||
+		ownLower.includes(authFrom)
+			? null
+			: extractOrder(parsed, authFrom, links);
 	const rollupOnly = correctedCategory !== null || forcedOverride || senderPinned;
 	const needsContextual =
 		classifiableSplits(splits).length > 0 &&
@@ -416,6 +428,7 @@ export function runTriage(
 	return {
 		...verdict,
 		...treatment,
+		...(orderEvidence ? { orderEvidence } : {}),
 		facts,
 		replyAsk: replyAsk(input, ownLower),
 		fromOwner: !!authFrom && ownLower.includes(authFrom),
@@ -556,6 +569,7 @@ export function upsertTriage(store: Store, emailId: string, t: TriageResult): vo
 			sensitive,
 		);
 	}
+	saveOrder(store, emailId, t.orderEvidence ?? null);
 	const wantImportant = corrected ? hadImportant : importance === "high";
 	if (!corrected) {
 		if (wantImportant && !hadImportant)
@@ -599,6 +613,8 @@ export function recordImportedTriage(store: Store, emailId: string, t: TriageRes
 		JSON.stringify(t.cards),
 		t.sensitive ? 1 : 0,
 	);
+	if (t.orderEvidence && !t.fromOwner && !t.sensitive && t.reason !== "delivery bounce")
+		saveOrder(store, emailId, t.orderEvidence, "create");
 	if (t.shadow) {
 		store.run(
 			`INSERT OR REPLACE INTO triage_shadow (email_id, model_version, importance, category, imp_prob, cat_prob, created_at)
@@ -653,6 +669,8 @@ export function recordTriage(
 		JSON.stringify(t.cards),
 		t.sensitive ? 1 : 0,
 	);
+	if (t.orderEvidence && !t.fromOwner && !t.sensitive && t.reason !== "delivery bounce")
+		saveOrder(store, emailId, t.orderEvidence, "create");
 	if (t.shadow) {
 		store.run(
 			`INSERT OR REPLACE INTO triage_shadow (email_id, model_version, importance, category, imp_prob, cat_prob, created_at)
@@ -751,9 +769,24 @@ type Row = {
 };
 
 /** The Email `triage` property, or null for mail triage hasn't seen (junk, or older mail). */
-export function triageProperty(store: Store, emailId: string): Args | null {
+export function triageProperty(store: Store, emailId: string, cache?: OrderCache): Args | null {
 	const r = store.one<Row>("SELECT * FROM triage WHERE email_id = ?", emailId);
 	const cards: MessageCard[] = r ? JSON.parse(r.cards) : [];
+	const order = orderProperty(store, emailId, cache);
+	if (order && !cards.some((c) => c.kind === "purchase"))
+		cards.push({ kind: "purchase", fields: [] });
+	if (!r && order)
+		return {
+			cards,
+			order,
+			keyFacts: [],
+			importance: "normal",
+			category: "transactional",
+			reason: "order history",
+			rulesVersion: RULES_VERSION,
+			rollupKey: null,
+			replyAsk: null,
+		};
 	return r
 		? {
 				importance: r.importance,
@@ -761,6 +794,7 @@ export function triageProperty(store: Store, emailId: string): Args | null {
 				category: r.category,
 				rollupKey: r.rollup_key,
 				keyFacts: visibleFacts(JSON.parse(r.facts), cards),
+				...(order ? { order } : {}),
 				cards,
 				replyAsk: r.reply_ask,
 				rulesVersion: r.rules_version,
