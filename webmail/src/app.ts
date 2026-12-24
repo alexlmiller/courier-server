@@ -45,7 +45,7 @@ let results: Awaited<ReturnType<typeof mail.page>> = {
 let position = 0;
 let cursor = 0;
 let reading = false;
-let directThread: { match: Email; emails: Email[] } | null = null;
+let directThread: { match: Email; emails: Email[]; matchOnly?: boolean } | null = null;
 let outbox = false;
 let loading = false;
 let updating = false;
@@ -61,19 +61,22 @@ function clearReaderHistory() {
 	if (history.state?.reader) history.replaceState(null, "", location.href);
 }
 
-async function openThreadById(emailId: string, threadId: string) {
+async function openThreadById(emailId: string, threadId: string, matchOnly = false) {
 	const existing = results.emails.findIndex((e) => e.threadId === threadId);
-	if (existing >= 0) {
+	if (!matchOnly && existing >= 0) {
 		directThread = null;
 		open(existing);
 		return;
 	}
 	try {
+		const session = client;
+		const request = generation;
 		const emails = await mail.thread(client, threadId);
+		if (session !== client || request !== generation) return;
 		if (!emails.length) return notify("Conversation is no longer available.");
-		const match = emails.find((e) => e.id === emailId) ?? emails.at(-1);
+		const match = emails.find((e) => e.id === emailId) ?? (matchOnly ? undefined : emails.at(-1));
 		if (!match) return notify("Conversation is no longer available.");
-		directThread = { match, emails };
+		directThread = { match, emails, matchOnly };
 		if (!reading) {
 			lastScroll = app.scrollTop;
 			if (!history.state?.reader) history.pushState({ reader: true }, "");
@@ -1102,6 +1105,8 @@ function render() {
 			client,
 			emails: members(row),
 			match: row,
+			openMessage: (id, thread) => void openThreadById(id, thread, true),
+			matchOnly: !!directThread?.matchOnly,
 			draftsId: box("drafts")?.id ?? "",
 			refresh,
 			write,

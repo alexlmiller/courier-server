@@ -977,6 +977,17 @@ CREATE TABLE household_activity(seq INTEGER PRIMARY KEY, actor TEXT, at INTEGER 
 			AND (p.at, p.rowid) > (d.at, d.rowid)
 		)
 	);`,
+	// One observation per email. Only authenticated merchant evidence can own a tracking key.
+	`CREATE TABLE IF NOT EXISTS order_evidence (
+		email_id TEXT PRIMARY KEY, base_id TEXT NOT NULL, group_id TEXT,
+		evidence TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 0
+	) STRICT;
+	CREATE INDEX IF NOT EXISTS order_group ON order_evidence(group_id);
+	CREATE TABLE IF NOT EXISTS order_tracking (
+		tracking_key TEXT NOT NULL, email_id TEXT NOT NULL,
+		PRIMARY KEY(tracking_key, email_id)
+	) STRICT, WITHOUT ROWID;
+	CREATE INDEX IF NOT EXISTS order_tracking_email ON order_tracking(email_id);`,
 ];
 
 /** Applies pending migrations inside one transaction. Returns the new version. */

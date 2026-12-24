@@ -162,6 +162,7 @@ import {
 	refreshRollupPage,
 } from "../triage/inbox";
 import { noteDelivery } from "../triage/learning";
+import { saveOrder } from "../triage/orders";
 import { RULES_VERSION } from "../triage/rules";
 import { collectPrivateDomains } from "../triage/semantic";
 import { sweepIgnored } from "../triage/signals";
@@ -901,6 +902,18 @@ export class AccountDO extends DurableObject<Env> {
 				store.setMeta("event_alerts_v", alertsV);
 			}
 			armed = this.maybeEnqueueRetriage(store) || armed;
+			if (!store.policy.shared && !store.meta("order_history_v1")) {
+				const since = Date.now() - 30 * 86_400_000;
+				const last = store.one<{ last: number | null }>(
+					"SELECT MAX(rowid) AS last FROM email WHERE received_at>=?",
+					since,
+				)?.last;
+				if (last) {
+					store.enqueueJob("order-history", Date.now(), { since, last, after: 0 });
+					armed = true;
+				}
+				store.setMeta("order_history_v1", "1");
+			}
 		});
 		store.takeTouched();
 		if (armed) this.armAlarm();
@@ -3185,6 +3198,13 @@ export class AccountDO extends DurableObject<Env> {
 				// A cursor from another BOUNDS_VERSION skipped rows that are stale now: start over.
 				rebuildBounds(this.store, payload.v === BOUNDS_VERSION ? String(payload.after ?? "") : "");
 				return true;
+			case "order-history":
+				return this.orderHistory(
+					Number(payload.since),
+					Number(payload.last),
+					Number(payload.after),
+					deps.owned,
+				);
 			case "retriage":
 				await this.retriage(
 					payload as {
@@ -4280,6 +4300,82 @@ export class AccountDO extends DurableObject<Env> {
 		}
 		if (rows.length && (rows.length === REINDEX_BATCH || done !== rows.at(-1)?.r))
 			store.enqueueJob("reindex", Date.now(), { after: done });
+	}
+
+	/** One-time local history scan. Preserve labels, importance, disposition and read state. */
+	private async orderHistory(
+		since: number,
+		last: number,
+		after: number,
+		owned: () => boolean,
+	): Promise<boolean> {
+		const store = this.store;
+		const batch = 32;
+		const rows = store.all<{
+			n: number;
+			id: string;
+			blob_id: string;
+			subject: string | null;
+			preview: string;
+		}>(
+			`
+			SELECT e.rowid AS n,e.id,e.blob_id,e.subject,e.preview FROM email e
+			LEFT JOIN triage t ON t.email_id=e.id
+			WHERE e.rowid>? AND e.rowid<=? AND e.received_at>=?
+			AND e.duplicate_of IS NULL AND (e.receipt_id IS NOT NULL OR e.imported_by='owner')
+			AND coalesce(t.sensitive,0)=0 AND coalesce(t.reason,'')<>'delivery bounce'
+			AND NOT EXISTS (SELECT 1 FROM order_evidence WHERE email_id=e.id)
+			AND NOT EXISTS (SELECT 1 FROM email_keyword WHERE email_id=e.id AND keyword IN ('$junk','$draft'))
+			AND NOT EXISTS (SELECT 1 FROM email_mailbox em JOIN mailbox m ON em.mailbox_id=m.id
+				WHERE em.email_id=e.id AND m.role IN ('junk','drafts','sent'))
+			ORDER BY e.rowid LIMIT ?`,
+			after,
+			last,
+			since,
+			batch,
+		);
+		const started = Date.now();
+		let cursor = after;
+		for (const row of rows) {
+			if (cursor !== after && Date.now() - started > RETRIAGE_BUDGET_MS) break;
+			cursor = row.n;
+			if (
+				!/order|ship|package|parcel|deliver|tracking|pick.?up|refund|return|arriv|in transit|cancel|delay|action|payment|attempt|reschedul|dispatch|on the way|confirmed|processing|running late/i.test(
+					`${row.subject} ${row.preview}`,
+				)
+			)
+				continue;
+			const bytes = await readBlob(this.env.BLOBS, row.blob_id);
+			if (!owned()) return false;
+			if (!bytes || !store.one("SELECT 1 FROM email WHERE id=? AND blob_id=?", row.id, row.blob_id))
+				continue;
+			let parsed: ParsedEmail;
+			try {
+				parsed = parseEmail(bytes);
+			} catch {
+				continue;
+			}
+			const result = runTriage(
+				store,
+				parsed,
+				this.allowedSenders(),
+				[],
+				[],
+				this.env.PRIMARY_DOMAIN,
+				row.id,
+				undefined,
+				bytes,
+				"upgrade",
+			);
+			if (result.orderEvidence)
+				store.tx(() => saveOrder(store, row.id, result.orderEvidence ?? null));
+		}
+		if (rows.length === batch || (rows.length && cursor !== rows.at(-1)?.n))
+			store.tx(() =>
+				store.enqueueJob("order-history", Date.now() + 1000, { since, last, after: cursor }),
+			);
+		this.broadcast();
+		return true;
 	}
 
 	/**

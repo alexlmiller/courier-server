@@ -145,6 +145,7 @@ export function session(env: Env, origin: string) {
 					},
 					[CAP_TRIAGE]: {
 						rulesVersion: RULES_VERSION,
+						orders: true,
 						mode: "label-only",
 						contextualSplits: true,
 						inboxSplits: true,

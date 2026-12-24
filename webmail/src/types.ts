@@ -25,6 +25,31 @@ export interface Mailbox {
 	totalEmails: number;
 	unreadThreads: number;
 }
+export interface Order {
+	id: string;
+	merchant?: string;
+	orderNumber?: string;
+	itemCount?: number;
+	total?: string;
+	status: string;
+	orderUrl?: string;
+	eta?: string;
+	shipments: {
+		carrier: string;
+		tracking: string;
+		status: string;
+		eta?: string;
+		trackingUrl?: string;
+	}[];
+	messages: {
+		emailId: string;
+		threadId: string;
+		subject: string;
+		receivedAt: string;
+		status: string;
+	}[];
+	truncated?: boolean;
+}
 export interface Email {
 	id: string;
 	threadId: string;
@@ -60,6 +85,7 @@ export interface Email {
 		reason: string;
 		keyFacts: { kind: string; value: string; confidence?: string; linkKind?: string }[];
 		cards?: { kind: string; purpose?: string; actions?: string[]; fields?: string[] }[];
+		order?: Order | null;
 		replyAsk: string | null;
 	} | null;
 }

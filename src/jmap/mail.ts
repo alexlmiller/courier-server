@@ -47,6 +47,7 @@ import {
 	triageProperty,
 } from "../triage";
 import { enableImportedContext, inboxCandidate, queueInboxTriage } from "../triage/inbox";
+import { type OrderCache, refreshOrderEligibility, saveOrder } from "../triage/orders";
 import { captureEmailSnapshot, recordEmailUpdateSignals } from "../triage/signals";
 import { base64, newId, ulid } from "../util/ids";
 import { splitQuoted } from "../util/quote";
@@ -882,6 +883,7 @@ export function destroyEmailRow(store: Store, id: string, draftReplacedBy?: unkn
 		}
 		store.run("DELETE FROM shared_email_state WHERE email_id=?", id);
 	}
+	saveOrder(store, id, null, "destroy");
 	store.run("DELETE FROM email WHERE id = ?", id);
 	store.run("DELETE FROM triage WHERE email_id = ?", id);
 	store.run("DELETE FROM triage_shadow WHERE email_id = ?", id);
@@ -1480,6 +1482,7 @@ export async function emailGet(ctx: MailContext, args: Args): Promise<Args> {
 		/** The stored parse pass 1 read (and charged), if it read one. */
 		stored: ParsedEmail | null;
 	}[] = [];
+	const orderCache: OrderCache = new Map();
 	for (const id of wanted) {
 		const row = store.one<Record<string, string | number | null>>(
 			`SELECT ${columns} FROM email WHERE id = ?`,
@@ -1547,7 +1550,7 @@ export async function emailGet(ctx: MailContext, args: Args): Promise<Args> {
 					break;
 				// docs/extensions/triage.md
 				case "triage":
-					out.triage = triageProperty(store, id);
+					out.triage = triageProperty(store, id, orderCache);
 					break;
 				// docs/extensions/spam.md
 				case "junkReason":
@@ -2474,6 +2477,14 @@ export async function emailSet(ctx: MailContext, args: Args): Promise<Args> {
 					(k) => k === "mailboxIds" || k.startsWith("mailboxIds/"),
 				);
 				const t = store.one<{ t: string }>("SELECT thread_id AS t FROM email WHERE id = ?", id);
+				if (
+					moved ||
+					changed?.keywords ||
+					Object.keys(patch).some((k) =>
+						["keywords", "keywords/$draft", "keywords/$junk"].includes(k),
+					)
+				)
+					refreshOrderEligibility(store, id);
 				if (t && moved) touchedThreads.push(t.t);
 			}
 		}
@@ -2910,6 +2921,10 @@ export async function emailImport(ctx: MailContext, args: Args): Promise<Args> {
 				importedBy: store.actor,
 				contextualImport: args.contextual === true && !!ctx.contextualAIEnabled,
 			});
+			if (!inInbox && !isJunkImport && ownerImport && !store.policy.shared) {
+				const order = runTriage(store, parsed, allowed, links, [], ctx.domain, id).orderEvidence;
+				if (order) saveOrder(store, id, order, "create");
+			}
 			if (triage) {
 				recordImportedTriage(store, id, triage);
 				if (

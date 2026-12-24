@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import type { Email } from "./types.js";
+import type { Email, Order } from "./types.js";
 
 type ReaderCard =
+	| { kind: "order"; order: OrderCard }
 	| { kind: "authentication"; title: string; code: string | undefined; link: URL | undefined }
 	| { kind: "calendar" | "purchase"; title: string; details: string[] };
 
@@ -16,14 +17,106 @@ const calendarTitles = new Map([
 	["REQUEST", "Calendar invitation"],
 ]);
 
-function loginUrl(value: string): URL | undefined {
-	if (!/^https:\/\//i.test(value) || /[\\\s]/.test(value)) return;
+function actionUrl(value?: string): URL | undefined {
+	if (typeof value !== "string" || value.length > 2048 || !/^https:\/\/[^/?#]/i.test(value)) return;
+	if (/[\\\s]/.test(value)) return;
 	try {
 		const url = new URL(value);
 		if (url.protocol === "https:" && url.host && !url.username && !url.password) return url;
 	} catch {
 		// A malformed fact must not prevent the rest of the message from rendering.
 	}
+}
+
+const carriers = new Map([
+	["UPS", "www.ups.com"],
+	["USPS", "tools.usps.com"],
+	["FedEx", "www.fedex.com"],
+	["DHL", "www.dhl.com"],
+]);
+
+const stages = new Map([
+	["confirmed", "Confirmed"],
+	["processing", "Processing"],
+	["shipped", "Shipped"],
+	["partiallyShipped", "Partially shipped"],
+	["partiallyDelivered", "Partially delivered"],
+	["partiallyCancelled", "Partially cancelled"],
+	["readyForPickup", "Ready for pickup"],
+	["actionRequired", "Action required"],
+	["inTransit", "In transit"],
+	["outForDelivery", "Out for delivery"],
+	["delivered", "Delivered"],
+	["delayed", "Delayed"],
+	["deliveryFailed", "Delivery failed"],
+	["cancelled", "Cancelled"],
+	["returnRequested", "Return requested"],
+	["returned", "Returned"],
+	["refunded", "Refunded"],
+]);
+
+function label(value?: string) {
+	return typeof value === "string" ? value.trim() : "";
+}
+
+function stage(status: string) {
+	return {
+		text: stages.get(status) ?? "",
+		alert: status === "actionRequired" || status === "delayed" || status === "deliveryFailed",
+	};
+}
+
+export type OrderCard = NonNullable<ReturnType<typeof orderCard>>;
+
+function orderCard(order?: Order | null) {
+	if (
+		!order ||
+		!label(order.id) ||
+		!Array.isArray(order.shipments) ||
+		!Array.isArray(order.messages)
+	)
+		return;
+	const shipments = order.shipments
+		.filter((s) => label(s?.tracking))
+		.map((s) => {
+			const link = actionUrl(s.trackingUrl);
+			return {
+				carrier: label(s.carrier),
+				tracking: label(s.tracking),
+				status: stage(s.status),
+				eta: label(s.eta),
+				link: link && link.host === carriers.get(s.carrier) ? link : undefined,
+			};
+		});
+	const messages = order.messages
+		.filter(
+			(m) => label(m?.emailId) && label(m.threadId) && Number.isFinite(Date.parse(m.receivedAt)),
+		)
+		.map((m) => ({
+			emailId: m.emailId,
+			threadId: m.threadId,
+			subject: label(m.subject) || "(No subject)",
+			receivedAt: m.receivedAt,
+			status: stage(m.status),
+		}));
+	const count = order.itemCount;
+	const number = label(order.orderNumber);
+	const merchant = label(order.merchant);
+	const items =
+		count && Number.isSafeInteger(count) && count > 0
+			? `${count} item${count === 1 ? "" : "s"}`
+			: "";
+	if (!merchant && !number && !shipments.length && !messages.length) return;
+	return {
+		title: merchant || (number ? "Order" : "Shipment"),
+		summary: [number && `Order #${number}`, items, label(order.total)].filter(Boolean).join(" · "),
+		status: stage(order.status),
+		eta: label(order.eta),
+		link: actionUrl(order.orderUrl),
+		shipments,
+		messages,
+		truncated: order.truncated === true,
+	};
 }
 
 // Resolve only server-approved actions. Missing cards denote an older server, while
@@ -73,13 +166,16 @@ export function readerCards({
 			);
 			const link =
 				card.actions.includes("openLink") && links.length === 1 && links[0]
-					? loginUrl(links[0].value)
+					? actionUrl(links[0].value)
 					: undefined;
 			if (copy || link) result.push({ kind: "authentication", title, code: copy, link });
 		}
 	}
-	const fields = cards.find((c) => c?.kind === "purchase")?.fields;
-	if (Array.isArray(fields)) {
+	const purchase = cards.find((c) => c?.kind === "purchase");
+	const order = purchase && orderCard(triage.order);
+	const fields = purchase?.fields;
+	if (order) result.push({ kind: "order", order });
+	else if (Array.isArray(fields)) {
 		const details: string[] = [];
 		for (const [kind, label] of Object.entries({
 			order: "Order",

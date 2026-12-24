@@ -13,6 +13,7 @@ Session `capabilities`: `{}`. Account `accountCapabilities`:
 | --- | --- | --- |
 | `rulesVersion` | `UnsignedInt` | Version of the rules now running |
 | `mode` | `String` | `label-only`: triage sets keywords and properties, and never moves or deletes mail |
+| `orders` | `Boolean` | `true` enables [order history](#order-history) on personal accounts |
 | `inboxSplits` | `Boolean` | `true` enables [Inbox splits](#inbox-splits) |
 
 ## Inbox splits
@@ -49,6 +50,7 @@ ingested before triage existed.
 | `rollupKey` | `String\|null` | Emails with the same key belong together: `github:<owner>/<repo>#<n>`, `grafana:<alert name>` |
 | `keyFacts` | `KeyFact[]` | Up to ten `{kind, value, linkKind?}` objects. Kinds are `code`, `loginLink`, `tracking`, `order` and `total`. Values are at most 64 characters except for whole HTTPS links of up to 1,024 characters. Link kind defaults to `signIn`. |
 | `cards` | `MessageCard[]` | Ordered [reader cards](#reader-cards). An empty array means no special display. Older servers may omit the field. |
+| `order` | `Object` | Optional [order history](#order-history) across conversations. |
 | `messageType` | `String` | Optional structured notice type for general split grouping (e.g. `review_requested`, `ci_run`, `alert_firing`, `alert_resolved`) |
 | `subjectKey` | `String` | Optional grouping subject key (e.g. `owner/repo#12`, alert name) |
 | `state` | `String` | Optional lifecycle state (`open`, `merged`, `closed`, `failing`, `cancelled`, `firing`, `resolved`) |
@@ -154,6 +156,38 @@ A calendar part takes precedence over login actions. Purchase fields can coexist
 other cards. Privacy restrictions are stored independently of visible cards and split changes.
 Existing rows with no cards withhold credential facts until reprocessed. An upgrade
 re-sorts the Inbox. Archived mail may still have the old classification.
+
+### Order history
+
+Read `Email.triage.order` on each matching email. Cache by account and opaque `id`.
+Use the highest `version` within the current Email state epoch. New evidence,
+reassignment and permanent deletion invalidate surviving members via `Email/changes`.
+On upgrade the account scans the preceding 30 days once, including Archive and Trash.
+This local job leaves folders, keywords, threads and routing decisions intact.
+
+| Field | Meaning |
+| --- | --- |
+| `id`, `version`, `status` | Stable group key, integer revision and aggregate fulfillment state. |
+| `merchant`, `orderNumber`, `orderUrl`, `itemSummary`, `itemCount`, `total`, `eta` | Optional display data. Amounts and estimates are text. |
+| `shipmentOnly`, `possibleOrders`, `partial` | Shipment without one verified order, optional candidate references for display only, and incomplete shipment evidence. |
+| `shipments[]` | Carrier, tracking and status with optional `trackingUrl`, `itemSummary`, `itemCount`, `eta` and distinct date strings in `estimates`. |
+| `messages[]` | Newest first. Each has `emailId`, `threadId`, `receivedAt` (UTC), `subject` and `status`. Optional `sender`, `eta` and `tracking` (array of numbers as strings). |
+
+Statuses are `confirmed`, `processing`, `partiallyShipped`, `shipped`, `inTransit`,
+`outForDelivery`, `readyForPickup`, `partiallyDelivered`, `delivered`, `delayed`,
+`deliveryFailed`, `actionRequired`, `partiallyCancelled`, `cancelled`, `returnRequested`,
+`returned`, `refunded` and `unknown`. Treat future values as `unknown`.
+
+The server joins an authenticated store and exact order reference. Carrier mail
+requires an exact carrier and tracking number with one matching order. Ambiguous
+shipments stand alone. Missing evidence and groups over 48 messages fall back to
+ordinary mail. Never fetch a URL to determine membership or delivery state.
+
+In Commerce, show matched mail once in the order rollup. Keep the actual status
+visible and bold unread orders. Derive active and unread from mailbox membership
+and `$seen`. Exclude Trash from counts and actions. Archive with `Email/set` on
+matched Inbox IDs only, preserving other labels and unrelated thread members.
+A new matched Inbox email makes the order active again. Keep full search available.
 
 ### Sign-in links
 
