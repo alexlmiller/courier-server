@@ -2,7 +2,9 @@
 
 ## Set up and run
 
-From the checkout root, use Node 24 and pinned pnpm. Run `pnpm install --frozen-lockfile`, then `pnpm dev`. Check `/healthz` on the printed local origin for `{"ok":true}`. Stop with Ctrl-C.
+In a clean checkout, use Node 24 and [pinned pnpm](docs/install.md#check-the-local-tools). Run `pnpm install --frozen-lockfile`, then `pnpm dev`. Check `/healthz` on the printed local origin for `{"ok":true}`. Stop with Ctrl-C.
+
+Run `pnpm exec vitest run test/triage-cold-start.test.ts`. Check both tests pass and explain one [synthetic message](test/cold-start.json) using the [sorting assertions](test/triage-cold-start.test.ts). Keep the trial local, without accounts or deployment.
 
 ## Install
 

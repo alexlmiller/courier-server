@@ -250,3 +250,22 @@ protect `https://<PUBLIC_ORIGIN>/monitoring/health` with a dedicated Cloudflare 
 and set its audience in `ACCESS_MONITOR_AUD`. `GET /monitoring/health` returns JSON counts and
 backup/replica state for every active mailbox (no mail content, addresses or secrets), or `404`
 when `ACCESS_MONITOR_AUD` is unset.
+
+## Mac and iPhone shortcuts
+
+- Copy a verification code or open a sign-in link from a notification.
+- Copy a meeting link or press ⌘J on Mac to join your next call.
+- Add an event by typing `Coffee with Priya thu 3pm 45m at Sightglass`.
+- See when you’re free if someone suggests “Friday morning” in an email.
+- Use **Remind Me If No Reply** to bring a thread back if nobody responds.
+
+## How the server works
+
+Each mailbox has a SQLite-backed Durable Object. R2 stores messages, attachments
+and backups. Aliases deliver to one mailbox. Grant sending from each alias separately.
+
+Cloudflare Email Routing delivers mail to a Worker. It saves the message and
+records a receipt before accepting it. Processing happens through Cloudflare Queues.
+
+Courier records each attempt before calling Cloudflare Email Sending. If the
+result is unclear, Courier flags it for review to avoid sending a duplicate.
