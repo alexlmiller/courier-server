@@ -30,6 +30,8 @@ Use the server’s Google redirect URI and scopes. Leave client JSON and individ
 
 ## Development
 
+Read the [product requirements](docs/PRD.md) and [design](docs/DESIGN.md) before changing behavior.
+
 - Scope personal settings, Google and calendars to the signed-in mailbox. Use `actionScope` for account and server operations. Check [directory roles](docs/run.md#accounts-and-access) before applying changes.
 - Only `DirectoryDO` writes the directory. Scope keys and storage to the logical mailbox. Only `AccountDO` writes mailbox state, including changes and tombstones in the same transaction.
 - Append migrations. Use the job table. Commit inbound receipts before acceptance. Never fail delivery afterward. Record outbound attempts before I/O.
