@@ -19,7 +19,7 @@ You can share an inbox and drafts while keeping your own read status and stars.
 
 ```text
 Read AGENTS.md in https://github.com/alexlmiller/courier-server.
-Start the local Worker, check /healthz and stop it. Run the synthetic sorting test.
+Run the local health and sorting tests using fixtures.
 Show me how it sorts one message before training. Skip real accounts and deployment.
 ```
 

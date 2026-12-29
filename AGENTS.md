@@ -2,9 +2,9 @@
 
 ## Set up and run
 
-In a clean checkout, use Node 24 and [pinned pnpm](docs/install.md#check-the-local-tools). Run `pnpm install --frozen-lockfile`, then `pnpm dev`. Check `/healthz` on the printed local origin for `{"ok":true}`. Stop with Ctrl-C.
+In a clean checkout, use Node 24 and [pinned pnpm](docs/install.md#check-the-local-tools). Run `pnpm install --frozen-lockfile`, then `pnpm exec vitest run test/scaffold.test.ts test/triage-cold-start.test.ts`. The [test Worker](test/scaffold.test.ts) should return `{"ok":true}` for `/healthz`. Explain one [synthetic message](test/cold-start.json) using the [sorting assertions](test/triage-cold-start.test.ts). Tests exit automatically.
 
-Run `pnpm exec vitest run test/triage-cold-start.test.ts`. Check both tests pass and explain one [synthetic message](test/cold-start.json) using the [sorting assertions](test/triage-cold-start.test.ts). Keep the trial local, without accounts or deployment.
+Skip accounts and deployment. A fresh `pnpm dev` server returns `503 Complete the installer first` until configured. Stop it with Ctrl-C. Don’t run the installer for this trial.
 
 ## Install
 
