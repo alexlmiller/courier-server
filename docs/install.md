@@ -5,6 +5,17 @@ Start on an isolated Cloudflare zone. The agent runs the installer. The operator
 in, approves charges and changes, and controls recovery. Never paste keys, tokens or
 private provider output into chat.
 
+From the reviewed checkout, give your agent this prompt.
+
+```text
+Set up Courier in my Cloudflare account. Follow AGENTS.md and docs/install.md.
+Start behind Access on a spare domain. Ask who needs a mailbox, what we’ll share
+and which apps, Google connections and agents we’ll use. Plan for any device IDs,
+other clients, delivery and sending we’ll need later. Show me the plan, cost and
+recovery steps before making changes. Leave live delivery and sending off until
+I approve each. Help me sign in, save a draft in webmail and reopen it.
+```
+
 ## Check the local tools
 
 Select Node 22.12+ and the pnpm version in [package.json](../package.json) under
