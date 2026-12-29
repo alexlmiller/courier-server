@@ -14,6 +14,13 @@ Cloudflare account. It includes native Mac and iPhone apps and webmail.
   <a href="docs/screenshots/admin.png"><img src="docs/screenshots/admin.png" width="34%" alt="Managing accounts in server admin"></a>
 </p>
 
+## Try it with an agent
+
+```text
+Read AGENTS.md in https://github.com/alexlmiller/courier-server first.
+Start the local Worker and check /healthz. Run the synthetic cold-start sorting test without connecting any accounts or deploying.
+```
+
 ## Features
 
 - **Inbox splits.** Start with Important and Other. Enable Marketing and Commerce,

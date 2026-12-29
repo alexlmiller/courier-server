@@ -1,5 +1,11 @@
 # Working on Courier
 
+## Set up and run
+
+For [local development](docs/development.md), use Node 24 and pinned pnpm. Run `pnpm install --frozen-lockfile` and `pnpm dev`. Check `/healthz` on the printed local origin for `{"ok":true}`. Stop with Ctrl-C. For an actual server, follow the separate install or upgrade procedure.
+
+## Development
+
 ## Install
 
 For a new server, follow [docs/install.md](docs/install.md) from the checkout root.
